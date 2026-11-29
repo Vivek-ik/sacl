@@ -193,7 +193,6 @@ router.post(
     }
   },
 );
-
 // Award player.
 router.post(
   "/:auctionId/direct/award",

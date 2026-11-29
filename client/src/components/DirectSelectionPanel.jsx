@@ -48,8 +48,8 @@ export default function DirectSelectionPanel({
 }) {
   const [bidAmounts, setBidAmounts] = useState({});
   const [selectedPlayers, setSelectedPlayers] = useState([]);
-  const [winnerSelections, setWinnerSelections] = useState({});
-  const [awardRemarks, setAwardRemarks] = useState({});
+  // const [winnerSelections, setWinnerSelections] = useState({});
+  // const [awardRemarks, setAwardRemarks] = useState({});
   const [search, setSearch] = useState("");
   const [busy, setBusy] = useState(false);
   const direct = formatState?.auction?.directAuction || {};
@@ -216,11 +216,14 @@ export default function DirectSelectionPanel({
 
     try {
       setBusy(true);
-      await action();
+
+      const result = await action();
+
       await onRefresh?.();
 
       toast.success(successMessage, { id: toastId });
-      return true;
+
+      return result;
     } catch (error) {
       const errorMessage =
         error.response?.data?.message ||
@@ -228,7 +231,8 @@ export default function DirectSelectionPanel({
         "Unable to complete this action.";
 
       toast.error(errorMessage, { id: toastId });
-      return false;
+
+      return null;
     } finally {
       setBusy(false);
     }
@@ -309,14 +313,14 @@ export default function DirectSelectionPanel({
       return;
     }
 
-    const success = await runAction(
+    const result = await runAction(
       () =>
         directAuctionService.submitBids(auctionId, idOf(selectedTeam), bids),
       "Your sealed bids have been submitted and locked.",
     );
 
     // Only clear the local draft after the server confirms success.
-    if (success) {
+    if (result) {
       if (draftStorageKey && typeof window !== "undefined") {
         window.localStorage.removeItem(draftStorageKey);
       }
@@ -345,8 +349,9 @@ export default function DirectSelectionPanel({
           </span>
         </div>
         <p className="mt-2 text-sm text-white/50">
-          Teams submit private bids. After submissions close, the organizer
-          reviews bids and manually approves a winning team for each player.
+          Teams submit private sealed bids. When submissions close, the highest
+          unique bid automatically wins. Equal highest bids are sent to a
+          tie-break round.
         </p>
       </section>
       {canOperate && (
@@ -365,20 +370,40 @@ export default function DirectSelectionPanel({
               ? "Submissions will automatically open at the scheduled auction time."
               : status === "SUBMISSION_OPEN"
                 ? "Submissions are currently open."
-                : status === "REVIEW"
-                  ? "Submissions are closed. You can review and award players."
-                  : `Current status: ${renderStatus(status)}`}
+                : status === "TIE_BREAK"
+                  ? "Automatic awards are complete for unique highest bids. Tied players need a tie-break."
+                  : status === "COMPLETED"
+                    ? "Direct Selection is completed. Winning bids have been awarded automatically."
+                    : `Current status: ${renderStatus(status)}`}
           </p>
-
           {status === "SUBMISSION_OPEN" && (
             <button
               disabled={busy}
-              onClick={() =>
-                runAction(
+              onClick={async () => {
+                if (
+                  !window.confirm(
+                    "Close all bid submissions? Unique highest bids will automatically win and team purses will be deducted.",
+                  )
+                ) {
+                  return;
+                }
+
+                const result = await runAction(
                   () => directAuctionService.closeSubmissions(auctionId),
-                  "Submissions have been closed.",
-                )
-              }
+                  "Submissions closed and automatic awards processed.",
+                );
+
+                if (result) {
+                  const awardedCount =
+                    result.autoAwardedCount ?? result.autoAwarded?.length ?? 0;
+
+                  const tieCount = result.tieCount ?? result.ties?.length ?? 0;
+
+                  toast.success(
+                    `${awardedCount} players awarded automatically. ${tieCount} players require tie-break.`,
+                  );
+                }
+              }}
               className="mt-4 w-full rounded-xl bg-amber-500 px-5 py-3.5 font-black text-pitch sm:w-auto sm:py-3"
             >
               Close submissions
@@ -639,7 +664,7 @@ export default function DirectSelectionPanel({
           </div>
         </section>
       )}
-      {canOperate && status === "REVIEW" && (
+      {/* {canOperate && status === "REVIEW" && (
         <section className="rounded-2xl border border-lime/20 bg-panel p-4 sm:p-5 lg:p-6">
           <h3 className="text-xl font-black">Manual winner approval</h3>
           <p className="mt-1 text-sm text-white/50">
@@ -748,7 +773,7 @@ export default function DirectSelectionPanel({
             )}
           </div>
         </section>
-      )}
+      )} */}
       {status === "TIE_BREAK" && (
         <section className="rounded-2xl border border-amber-400/20 bg-panel p-5">
           <h3 className="text-xl font-black text-amber-300">Tie-break round</h3>

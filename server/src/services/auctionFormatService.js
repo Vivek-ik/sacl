@@ -4,10 +4,16 @@ import Tournament from "../models/Tournament.js";
 import Team from "../models/Team.js";
 import Player from "../models/Player.js";
 
+function getMaxSquadSize(tournament) {
+  return Math.min(13, Number(tournament?.squadSize || 13));
+}
+
 const fail = (message, status = 400) =>
   Object.assign(new Error(message), { status });
 
 const validId = (id) => mongoose.isValidObjectId(id);
+
+const sameId = (a, b) => String(a?._id || a) === String(b?._id || b);
 
 async function getAuction(auctionId) {
   if (!validId(auctionId)) throw fail("Invalid auction ID.");
@@ -664,19 +670,200 @@ export async function submitDirectBids({ auctionId, teamId, bids, userId }) {
 /**
  * Organizer closes submissions and moves auction to review.
  */
+/**
+ * Close sealed-bid submissions and automatically award
+ * every player to the team with the highest unique bid.
+ *
+ * Equal highest bids go to TIE_BREAK.
+ * Players without bids remain AVAILABLE.
+ */
 export async function closeDirectSubmissions(auctionId, userId) {
   const auction = await getAuction(auctionId);
+
+  if (auction.auctionFormat !== "DIRECT_SELECTION") {
+    throw fail("This auction is not configured for Direct Selection.", 409);
+  }
 
   if (auction.directAuction.status !== "SUBMISSION_OPEN") {
     throw fail("There is no open submission window.", 409);
   }
 
-  auction.directAuction.status = "REVIEW";
-  auction.updatedBy = userId;
+  // Atomically close submissions so they cannot be changed
+  // while the organizer is processing the results.
+  const lockedAuction = await Auction.findOneAndUpdate(
+    {
+      _id: auction._id,
+      auctionFormat: "DIRECT_SELECTION",
+      "directAuction.status": "SUBMISSION_OPEN",
+    },
+    {
+      $set: {
+        "directAuction.status": "REVIEW",
+        updatedBy: userId,
+      },
+    },
+    { new: true },
+  );
 
-  await auction.save();
+  if (!lockedAuction) {
+    throw fail("Submissions have already been closed.", 409);
+  }
 
-  return getDirectSelectionSnapshot(auctionId);
+  // Group all bids by player.
+  const bidsByPlayer = new Map();
+
+  for (const submission of lockedAuction.directAuction.submissions || []) {
+    for (const bid of submission.bids || []) {
+      const playerId = String(bid.player?._id || bid.player);
+
+      if (!bidsByPlayer.has(playerId)) {
+        bidsByPlayer.set(playerId, []);
+      }
+
+      bidsByPlayer.get(playerId).push({
+        teamId: submission.team?._id || submission.team,
+        amount: Number(bid.amount),
+      });
+    }
+  }
+
+  const awarded = [];
+  const ties = [];
+  const failedAwards = [];
+
+  const alreadyAwarded = new Set(
+    (lockedAuction.directAuction.awards || []).map((award) =>
+      String(award.player?._id || award.player),
+    ),
+  );
+
+  // Process each player independently.
+  for (const [playerId, playerBids] of bidsByPlayer.entries()) {
+    if (alreadyAwarded.has(playerId) || !playerBids.length) {
+      continue;
+    }
+
+    const highestAmount = Math.max(...playerBids.map((bid) => bid.amount));
+
+    const highestBids = playerBids.filter(
+      (bid) => bid.amount === highestAmount,
+    );
+
+    // Equal highest bids: do not award automatically.
+    if (highestBids.length > 1) {
+      ties.push({
+        player: playerId,
+        amount: highestAmount,
+        teams: highestBids.map((bid) => String(bid.teamId)),
+        bids: highestBids,
+      });
+
+      continue;
+    }
+
+    const winner = highestBids[0];
+
+    try {
+      // Reuse existing award logic. It checks:
+      // - Player availability
+      // - Team purse
+      // - Team squad capacity
+      // - Duplicate awards
+      // - Player SOLD status
+      // - Team purse deduction and squad update
+      const result = await awardDirectPlayer({
+        auctionId,
+        playerId,
+        teamId: winner.teamId,
+        userId,
+        remarks: "Automatically awarded to the highest bidder.",
+      });
+
+      awarded.push({
+        player: result.player,
+        team: result.team,
+        amount: result.amount,
+      });
+
+      alreadyAwarded.add(playerId);
+    } catch (error) {
+      // Keep processing other players if one award fails.
+      failedAwards.push({
+        player: playerId,
+        team: String(winner.teamId),
+        amount: winner.amount,
+        reason: error.message,
+      });
+    }
+  }
+
+  // Set final auction state.
+  const finalStatus = ties.length ? "TIE_BREAK" : "COMPLETED";
+
+  await Auction.findByIdAndUpdate(
+    auctionId,
+    {
+      $set: {
+        "directAuction.status": finalStatus,
+
+        "directAuction.ties": ties.map((tie) => ({
+          player: tie.player,
+          amount: tie.amount,
+          eligibleTeams: tie.teams,
+        })),
+
+        updatedBy: userId,
+      },
+    },
+    { new: true },
+  );
+
+  // Fetch populated auction data
+  const updatedAuction = await Auction.findById(auctionId)
+    .populate("directAuction.ties.player", "fullName category role photo")
+    .populate(
+      "directAuction.ties.eligibleTeams",
+      "name logo purseRemaining squad",
+    )
+    .populate("directAuction.awards.player", "fullName category role photo")
+    .populate("directAuction.awards.team", "name logo");
+
+  return {
+    auction: updatedAuction,
+    autoAwarded: awarded,
+    autoAwardedCount: awarded.length,
+    ties,
+    tieCount: ties.length,
+    failedAwards,
+    failedAwardCount: failedAwards.length,
+    message: ties.length
+      ? `${awarded.length} players awarded automatically. ${ties.length} players require a tie-break.`
+      : `${awarded.length} players awarded automatically. Direct Selection completed.`,
+  };
+
+  const snapshot = await getDirectSelectionSnapshot(auctionId, {
+    _id: userId,
+    role: "org_admin",
+  });
+
+  return {
+    ...snapshot,
+
+    autoAwarded: awarded,
+    autoAwardedCount: awarded.length,
+
+    ties,
+    tieCount: ties.length,
+
+    failedAwards,
+    failedAwardCount: failedAwards.length,
+
+    message: ties.length
+      ? `${awarded.length} player(s) awarded automatically. ${ties.length} player(s) require a tie-break.`
+      : failedAwards.length
+        ? `${awarded.length} player(s) awarded. ${failedAwards.length} award(s) need attention.`
+        : `${awarded.length} player(s) awarded automatically. Direct Selection is completed.`,
+  };
 }
 
 /**

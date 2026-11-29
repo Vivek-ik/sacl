@@ -261,10 +261,24 @@ const auctionSchema = new mongoose.Schema(
         default: [],
       },
 
-      ties: {
-        type: [directTieSchema],
-        default: [],
-      },
+      ties: [
+        {
+          player: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: "Player",
+          },
+          amount: {
+            type: Number,
+            default: 0,
+          },
+          eligibleTeams: [
+            {
+              type: mongoose.Schema.Types.ObjectId,
+              ref: "Team",
+            },
+          ],
+        },
+      ],
 
       awards: {
         type: [directAwardSchema],

@@ -42,7 +42,7 @@ export async function sendMail({ to, subject, html, text }) {
 
   return transporter.sendMail({
     from: {
-      name: process.env.SMTP_FROM_NAME || "SACL 2.0",
+      name: process.env.SMTP_FROM_NAME || "We Khiladi",
       address: process.env.SMTP_FROM_EMAIL,
     },
     to: validRecipients,
