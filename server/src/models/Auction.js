@@ -132,6 +132,48 @@ const directAwardSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const tieBreakBidSchema = new mongoose.Schema(
+  {
+    team: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Team",
+      required: true,
+    },
+    amount: {
+      type: Number,
+      required: true,
+      min: 1,
+    },
+    submittedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  { _id: false },
+);
+
+const tieBreakRoundSchema = new mongoose.Schema(
+  {
+    round: {
+      type: Number,
+      required: true,
+    },
+    status: {
+      type: String,
+      enum: ["PENDING", "OPEN", "CLOSED", "RESOLVED"],
+      default: "PENDING",
+    },
+
+    bids: {
+      type: [tieBreakBidSchema],
+      default: [],
+    },
+    startedAt: Date,
+    closedAt: Date,
+  },
+  { _id: false },
+);
+
 const directTieSchema = new mongoose.Schema(
   {
     player: {
@@ -139,28 +181,62 @@ const directTieSchema = new mongoose.Schema(
       ref: "Player",
       required: true,
     },
+
     round: {
       type: Number,
       required: true,
     },
-    eligibleTeams: [{ type: mongoose.Schema.Types.ObjectId, ref: "Team" }],
-    bids: [
+
+    // Highest amount at which the player was tied
+    amount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    eligibleTeams: [
       {
-        team: { type: mongoose.Schema.Types.ObjectId, ref: "Team" },
-        amount: { type: Number, required: true },
+        type: mongoose.Schema.Types.ObjectId,
+        ref: "Team",
       },
     ],
+
+    bids: [
+      {
+        team: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: "Team",
+        },
+        amount: {
+          type: Number,
+          required: true,
+        },
+      },
+    ],
+
+    tieBreakRounds: {
+      type: [tieBreakRoundSchema],
+      default: [],
+    },
+
+    status: {
+      type: String,
+      enum: ["PENDING", "IN_PROGRESS", "RESOLVED"],
+      default: "PENDING",
+    },
+
     resolvedTeam: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Team",
       default: null,
     },
+
     resolvedAmount: {
       type: Number,
       default: null,
     },
   },
-  { _id: false },
+  { _id: true },
 );
 
 const categoryBidLimitSchema = new mongoose.Schema(
@@ -261,24 +337,10 @@ const auctionSchema = new mongoose.Schema(
         default: [],
       },
 
-      ties: [
-        {
-          player: {
-            type: mongoose.Schema.Types.ObjectId,
-            ref: "Player",
-          },
-          amount: {
-            type: Number,
-            default: 0,
-          },
-          eligibleTeams: [
-            {
-              type: mongoose.Schema.Types.ObjectId,
-              ref: "Team",
-            },
-          ],
-        },
-      ],
+      ties: {
+        type: [directTieSchema],
+        default: [],
+      },
 
       awards: {
         type: [directAwardSchema],

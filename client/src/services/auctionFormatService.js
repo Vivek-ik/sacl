@@ -72,6 +72,23 @@ export const directAuctionService = {
 
     return data;
   },
+
+  startTieBreak: (auctionId, tieId) =>
+    api.post(`/auctions/${auctionId}/direct/ties/${tieId}/start`),
+
+  submitTieBreakBid: (auctionId, tieId, teamId, amount) =>
+    api.post(`/auctions/${auctionId}/direct/ties/${tieId}/bid`, {
+      teamId,
+      amount,
+    }),
+
+  closeTieBreak: (auctionId, tieId) =>
+    api.post(`/auctions/${auctionId}/direct/ties/${tieId}/close`),
+
+  resolveTieBreak: (auctionId, tieId) =>
+    api.post(`/auctions/${auctionId}/direct/ties/${tieId}/resolve`),
+
+  getTieBreaks: (auctionId) => api.get(`/auctions/${auctionId}/direct/ties`),
 };
 
 export default directAuctionService;

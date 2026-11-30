@@ -46,6 +46,8 @@ import adminPaymentRoutes from "./routes/adminPayment.routes.js";
 import auctionManagementRoutes from "./routes/auctionManagementRoutes.js";
 import auctionFormatRoutes from "./routes/auctionFormatRoutes.js";
 
+import directTieBreakRoutes from "./routes/directTieBreakRoutes.js";
+
 import { notFound, errorHandler } from "./middleware/error.js";
 
 // use this where ever necessary
@@ -139,6 +141,7 @@ app.use("/api/auction-management", auctionManagementRoutes);
 app.use("/api/auction-formats", auctionFormatRoutes);
 app.use("/api/quick-cricket", casualCricketRoutes);
 
+app.use("/api", directTieBreakRoutes);
 // Error handling
 app.use(notFound);
 app.use(errorHandler);
