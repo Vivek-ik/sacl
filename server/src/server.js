@@ -141,7 +141,7 @@ app.use("/api/auction-management", auctionManagementRoutes);
 app.use("/api/auction-formats", auctionFormatRoutes);
 app.use("/api/quick-cricket", casualCricketRoutes);
 
-app.use("/api", directTieBreakRoutes);
+app.use("/api/auctions", directTieBreakRoutes);
 // Error handling
 app.use(notFound);
 app.use(errorHandler);

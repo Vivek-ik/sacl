@@ -459,6 +459,7 @@ function getPlayerLimit(auction, playerId, category) {
 
 function validateBidAmount(amount, limits) {
   const value = Number(amount);
+  console.log("limits", limits, amount);
 
   if (!Number.isSafeInteger(value)) {
     throw fail("Bid must be a whole number.", 400);
@@ -831,7 +832,7 @@ export async function closeDirectSubmissions(auctionId, userId) {
           player: tie.player,
           round: auction.directAuction.currentRound || 1,
 
-          // IMPORTANT: Save the highest tied bid
+          // IMPORTANT: required by directTieSchema
           amount: Number(tie.amount),
 
           eligibleTeams: tie.teams,
@@ -846,7 +847,6 @@ export async function closeDirectSubmissions(auctionId, userId) {
           resolvedTeam: null,
           resolvedAmount: null,
         })),
-
         updatedBy: userId,
       },
     },
@@ -977,6 +977,7 @@ export async function awardDirectPlayer({
   }
 
   const limits = getPlayerLimit(auction, player._id, player.category);
+  
 
   validateBidAmount(amount, limits);
   if (Number(team.purseRemaining || 0) < amount) {
@@ -1147,8 +1148,14 @@ function getDirectTie(auction, tieId) {
 }
 
 // Admin: start the next round for one tied player.
-export async function startDirectTieBreak({ auctionId, tieId, userId }) {
+export async function startDirectTieBreak({
+  auctionId,
+  tieId,
+  userId,
+  amount,
+}) {
   const auction = await getAuction(auctionId);
+    console.log("amountamount",amount);
 
   if (auction.auctionFormat !== "DIRECT_SELECTION") {
     throw fail("Invalid auction format.", 409);
@@ -1179,6 +1186,7 @@ export async function startDirectTieBreak({ auctionId, tieId, userId }) {
   tie.tieBreakRounds.push({
     round: nextRound,
     status: "OPEN",
+    amount,
     bids: [],
     startedAt: new Date(),
   });
@@ -1390,7 +1398,7 @@ export async function resolveDirectTieBreak({ auctionId, tieId, userId }) {
       .populate("directAuction.ties.player", "fullName category role photo")
       .populate("directAuction.ties.eligibleTeams", "name logo purseRemaining")
       .populate("directAuction.ties.resolvedTeam", "name logo")
-      .populate("directAuction.ties.tieBreakRounds.bids.team", "name logo")
+      .populate("directAuction.ties.tieBreakRounds.bids.team", "name")
       .populate("directAuction.awards.player", "fullName category role photo")
       .populate("directAuction.awards.team", "name logo"),
   };

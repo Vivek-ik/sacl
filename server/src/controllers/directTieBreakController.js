@@ -8,10 +8,14 @@ import {
 
 export async function startTieBreakController(req, res, next) {
   try {
+    const { amount } = req.body;
+    console.log("amountamount",amount);
+    
     const result = await startDirectTieBreak({
       auctionId: req.params.auctionId,
       tieId: req.params.tieId,
       userId: req.user._id,
+      amount: amount,
     });
 
     res.json({
@@ -24,21 +28,27 @@ export async function startTieBreakController(req, res, next) {
   }
 }
 
-export async function submitTieBreakBidController(req, res, next) {
+export const submitTieBreakBidController = async (req, res, next) => {
   try {
+    const { auctionId, tieId } = req.params;
+    const { teamId, amount } = req.body;
+
     const result = await submitDirectTieBreakBid({
-      auctionId: req.params.auctionId,
-      tieId: req.params.tieId,
-      teamId: req.body.teamId,
-      amount: req.body.amount,
+      auctionId,
+      tieId,
       userId: req.user._id,
+      teamId,
+      amount: Number(amount),
     });
 
-    res.json(result);
+    res.json({
+      success: true,
+      ...result,
+    });
   } catch (error) {
     next(error);
   }
-}
+};
 
 export async function closeTieBreakController(req, res, next) {
   try {

@@ -374,6 +374,11 @@ export default function DirectSelectionPanel({
       return;
     }
 
+    console.log(
+      "selectedTotal > remainingPurse",
+      selectedTotal > remainingPurse,
+    );
+
     if (selectedTotal > remainingPurse) {
       toast.error("Your total bid exposure exceeds your remaining purse.");
       return;
@@ -406,6 +411,7 @@ export default function DirectSelectionPanel({
 
   const renderStatus = (value) => String(value || "DRAFT").replaceAll("_", " ");
 
+  console.log("remainingPurse > money(remainingPurse)");
   return (
     <div
       className={`mx-auto w-full max-w-screen-2xl space-y-4 py-4 text-white sm:space-y-5 sm:px-5 sm:py-6 lg:px-8 lg:py-8 ${canSubmit ? "pb-40 sm:pb-32 lg:pb-32" : ""}`}
@@ -854,7 +860,7 @@ export default function DirectSelectionPanel({
                         key={`${idOf(bid.team)}-${index}`}
                         className="flex justify-between rounded-lg border border-white/10 p-3 text-sm"
                       >
-                        <span>{bid.team?.name || "Team"}</span>
+<span>{getTeamName(bid.team)}</span>
                         <strong className="text-lime">
                           {money(bid.amount)}
                         </strong>
@@ -961,7 +967,29 @@ export default function DirectSelectionPanel({
               const player = tie.player;
               const rounds = tie.tieBreakRounds || [];
               const currentRound = rounds[rounds.length - 1];
+              
               const myTeamId = idOf(selectedTeam);
+              console.log("currentRound", currentRound);
+
+              const enteredTieBid = Number(tieBidAmounts[tieId] || 0);
+
+              const insufficientPurse = enteredTieBid > remainingPurse;
+              // Support existing database records that don't yet contain tie.amount
+              const tiedAmount = Number(
+                tie.amount ??
+                  Math.max(
+                    0,
+                    ...(tie.bids || []).map((bid) => Number(bid.amount || 0)),
+                  ),
+              );
+              const maxBid = Number(
+                getLimits(tie.player || {}, direct).max || 0,
+              );
+
+              const invalidTieBid =
+                !Number.isInteger(enteredTieBid) ||
+                enteredTieBid <= tiedAmount ||
+                enteredTieBid > maxBid;
 
               const eligible = (tie.eligibleTeams || []).some(
                 (team) => idOf(team) === myTeamId,
@@ -971,16 +999,6 @@ export default function DirectSelectionPanel({
                 (bid) => idOf(bid.team) === myTeamId,
               );
 
-              // Support existing database records that don't yet contain tie.amount
-              const tiedAmount = Number(
-                tie.amount ??
-                  Math.max(
-                    0,
-                    ...(tie.bids || []).map((bid) => Number(bid.amount || 0)),
-                  ),
-              );
-
-              const maxBid = Number(getLimits(player || {}, direct).max || 0);
               const submittedCount = currentRound?.bids?.length || 0;
 
               return (
@@ -1039,7 +1057,7 @@ export default function DirectSelectionPanel({
                     <>
                       {canOperate && (
                         <div className="mt-4 space-y-3">
-                          {!currentRound || currentRound.status === "CLOSED" ? (
+                          {!currentRound ? (
                             <button
                               disabled={busy}
                               onClick={() =>
@@ -1059,8 +1077,9 @@ export default function DirectSelectionPanel({
                           ) : currentRound.status === "OPEN" ? (
                             <>
                               <p className="text-sm text-amber-200">
-                                Round {currentRound.round} · {submittedCount}/
-                                {(tie.eligibleTeams || []).length} submissions
+                                Round {currentRound.round}: {submittedCount}/
+                                {(tie.eligibleTeams || []).length} teams
+                                submitted
                               </p>
 
                               <button
@@ -1068,7 +1087,7 @@ export default function DirectSelectionPanel({
                                 onClick={() => {
                                   if (
                                     !window.confirm(
-                                      "Close submissions for this tie-break round?",
+                                      "Lock submissions and close this tie-break round?",
                                     )
                                   )
                                     return;
@@ -1079,21 +1098,21 @@ export default function DirectSelectionPanel({
                                         auctionId,
                                         tieId,
                                       ),
-                                    "Tie-break round closed.",
+                                    "Tie-break submissions locked and round closed.",
                                   );
                                 }}
                                 className="w-full rounded-lg bg-amber-400 px-4 py-3 font-bold text-pitch disabled:opacity-50"
                               >
-                                Close Tie-Break Submissions
+                                Lock & Close Tie-Break Submissions
                               </button>
                             </>
-                          ) : (
+                          ) : currentRound.status === "CLOSED" ? (
                             <button
                               disabled={busy}
                               onClick={() => {
                                 if (
                                   !window.confirm(
-                                    "Resolve this tie-break and award the player if there is a unique highest bid?",
+                                    "Resolve this round? A unique highest bid will win. If the highest bids are equal, another round will be required.",
                                   )
                                 )
                                   return;
@@ -1104,14 +1123,31 @@ export default function DirectSelectionPanel({
                                       auctionId,
                                       tieId,
                                     ),
-                                  "Tie-break resolution processed.",
+                                  "Tie-break round resolved.",
                                 );
                               }}
                               className="w-full rounded-lg bg-lime px-4 py-3 font-bold text-pitch disabled:opacity-50"
                             >
                               Resolve Tie-Break
                             </button>
-                          )}
+                          ) : currentRound.status === "RESOLVED" ? (
+                            <button
+                              disabled={busy}
+                              onClick={() =>
+                                runAction(
+                                  () =>
+                                    directAuctionService.startTieBreak(
+                                      auctionId,
+                                      tieId,
+                                    ),
+                                  "Next tie-break round started.",
+                                )
+                              }
+                              className="w-full rounded-lg bg-amber-400 px-4 py-3 font-bold text-pitch disabled:opacity-50"
+                            >
+                              Start Next Tie-Break Round
+                            </button>
+                          ) : null}
                         </div>
                       )}
 
@@ -1130,7 +1166,7 @@ export default function DirectSelectionPanel({
                                   <input
                                     type="number"
                                     min={tiedAmount + 1}
-                                    max={maxBid}
+                                    max={Math.min(maxBid, remainingPurse)}
                                     step="1"
                                     value={tieBidAmounts[tieId] || ""}
                                     onChange={(event) =>
@@ -1144,27 +1180,40 @@ export default function DirectSelectionPanel({
                                   />
                                 </label>
 
-                                <p className="mt-2 text-xs text-white/40">
-                                  Maximum permitted bid: {money(maxBid)}
-                                </p>
+                                <div className="mt-2 flex justify-between text-xs text-white/50">
+                                  <span>Minimum: {money(tiedAmount + 1)}</span>
+                                  <span>
+                                    Remaining purse: {money(remainingPurse)}
+                                  </span>
+                                </div>
+
+                                {insufficientPurse && (
+                                  <p className="text-sm text-red-400">
+                                    Insufficient funds! Available balance:{" "}
+                                    {money(remainingPurse)}.
+                                  </p>
+                                )}
 
                                 <button
                                   disabled={
                                     busy ||
                                     !tieBidAmounts[tieId] ||
-                                    Number(tieBidAmounts[tieId]) <=
-                                      tiedAmount ||
-                                    Number(tieBidAmounts[tieId]) > maxBid
+                                    remainingPurse > money(remainingPurse)
                                   }
                                   onClick={() => {
-                                    const amount = Number(tieBidAmounts[tieId]);
-
-                                    if (
-                                      !window.confirm(
-                                        `Submit sealed bid of ${money(amount)}?`,
-                                      )
-                                    )
+                                    if (insufficientPurse) {
+                                      toast.error(
+                                        `Insufficient funds! Available balance: ${money(remainingPurse)}.`,
+                                      );
                                       return;
+                                    }
+
+                                    if (invalidTieBid) {
+                                      toast.error(
+                                        "Please enter a valid tie-break bid.",
+                                      );
+                                      return;
+                                    }
 
                                     runAction(
                                       () =>
@@ -1172,9 +1221,9 @@ export default function DirectSelectionPanel({
                                           auctionId,
                                           tieId,
                                           myTeamId,
-                                          amount,
+                                          enteredTieBid,
                                         ),
-                                      "Tie-break bid submitted.",
+                                      "Tie-break bid submitted and locked.",
                                     );
                                   }}
                                   className="mt-3 w-full rounded-lg bg-lime px-4 py-3 font-bold text-pitch disabled:opacity-40"
@@ -1189,15 +1238,28 @@ export default function DirectSelectionPanel({
                       {canOperate && currentRound?.bids?.length > 0 && (
                         <div className="mt-4">
                           <p className="font-bold">Submitted bids</p>
-                          {currentRound.bids.map((bid, index) => (
-                            <div
-                              key={index}
-                              className="mt-2 flex justify-between rounded-lg bg-white/5 p-3 text-sm"
-                            >
-                              <span>{bid.team?.name || "Team"}</span>
-                              <strong>{money(bid.amount)}</strong>
-                            </div>
-                          ))}
+                          
+                          {currentRound.bids.map((bid, index) => {
+                            const myTeamId = idOf(bid.team);
+
+                            return (
+                              <div
+                                key={index}
+                                className="mt-2 flex justify-between rounded-lg bg-white/5 p-3 text-sm"
+                              >
+                                {/* {(tie.eligibleTeams || []).map((team) => (
+                                  <span
+                                    key={myTeamId}
+                                    className="rounded-lg bg-white/10 px-3 py-2 text-xs"
+                                  >
+                                    {team?.name || "Team"}
+                                  </span>
+                                ))}{" "} */}
+                                {/* After resolving the tie the player will automatically go in the team */}
+                                <strong>{money(bid.amount)}</strong>
+                              </div>
+                            );
+                          })}
                         </div>
                       )}
                     </>
