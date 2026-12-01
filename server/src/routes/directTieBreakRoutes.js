@@ -14,6 +14,9 @@ const router = express.Router();
 
 router.use(protect);
 
+// Direct auction routes
+// router.post("/:auctionId/direct/submit", submitBidsController);
+
 router.get("/:auctionId/direct/ties", getTieBreaksController);
 
 router.post("/:auctionId/direct/ties/:tieId/start", startTieBreakController);

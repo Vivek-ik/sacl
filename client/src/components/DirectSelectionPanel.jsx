@@ -1238,28 +1238,26 @@ export default function DirectSelectionPanel({
                       {canOperate && currentRound?.bids?.length > 0 && (
                         <div className="mt-4">
                           <p className="font-bold">Submitted bids</p>
-                          
-                          {currentRound.bids.map((bid, index) => {
-                            const myTeamId = idOf(bid.team);
 
-                            return (
-                              <div
-                                key={index}
-                                className="mt-2 flex justify-between rounded-lg bg-white/5 p-3 text-sm"
-                              >
-                                {/* {(tie.eligibleTeams || []).map((team) => (
-                                  <span
-                                    key={myTeamId}
-                                    className="rounded-lg bg-white/10 px-3 py-2 text-xs"
-                                  >
-                                    {team?.name || "Team"}
-                                  </span>
-                                ))}{" "} */}
-                                {/* After resolving the tie the player will automatically go in the team */}
-                                <strong>{money(bid.amount)}</strong>
+                          {currentRound.bids.map((bid, index) => (
+                            <div
+                              key={bid._id || index}
+                              className="mt-2 flex justify-between rounded-lg bg-white/5 p-3 text-sm"
+                            >
+                              <div className="flex items-center gap-2">
+                                {bid.team?.logo && (
+                                  <img
+                                    src={bid.team.logo}
+                                    alt={bid.team.name}
+                                    className="h-7 w-7 rounded-full object-cover"
+                                  />
+                                )}
+                                <span>{bid.team?.name || "Team"}</span>
                               </div>
-                            );
-                          })}
+
+                              <strong>{money(bid.amount)}</strong>
+                            </div>
+                          ))}
                         </div>
                       )}
                     </>

@@ -1,8 +1,9 @@
 import { api } from "../lib/api";
 
 const BASE_URL = (auctionId) => `/auctions/${auctionId}/direct`;
+const BASE_FORMAT_URL = (auctionId) => `/auction-formats/${auctionId}/direct`;
 
-const TIE_BASE_URL = (auctionId) => `${BASE_URL(auctionId)}/ties`;
+const TIE_BASE_URL = (auctionId) => `${BASE_FORMAT_URL(auctionId)}/ties`;
 
 export const directAuctionService = {
   // Get Direct Selection state
@@ -20,18 +21,23 @@ export const directAuctionService = {
     return data;
   },
 
-  // Team owner submits sealed bids
+  // Team owner submits sealed bids in auction format its a dfferent route in BE
   async submitBids(auctionId, teamId, bids) {
-    const { data } = await api.post(`${BASE_URL(auctionId)}/submit`, {
-      teamId,
-      bids,
-    });
+    const { data } = await api.post(
+      `/auction-formats/${auctionId}/direct/submit`,
+      {
+        teamId,
+        bids,
+      },
+    );
     return data;
   },
 
   // Organizer closes submissions
   async closeSubmissions(auctionId) {
-    const { data } = await api.post(`${BASE_URL(auctionId)}/close`);
+    const { data } = await api.post(
+      `/auction-formats/${auctionId}/direct/close`,
+    );
     return data;
   },
 
@@ -79,7 +85,7 @@ export const directAuctionService = {
 
   // Organizer starts a tie-break round
   async startTieBreak(auctionId, tieId, amount) {
-    console.log("amountamount",amount);
+    console.log("amountamount", amount);
 
     const { data } = await api.post(
       `${TIE_BASE_URL(auctionId)}/${tieId}/start`,

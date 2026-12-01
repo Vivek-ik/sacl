@@ -459,7 +459,6 @@ function getPlayerLimit(auction, playerId, category) {
 
 function validateBidAmount(amount, limits) {
   const value = Number(amount);
-  console.log("limits", limits, amount);
 
   if (!Number.isSafeInteger(value)) {
     throw fail("Bid must be a whole number.", 400);
@@ -977,7 +976,6 @@ export async function awardDirectPlayer({
   }
 
   const limits = getPlayerLimit(auction, player._id, player.category);
-  
 
   validateBidAmount(amount, limits);
   if (Number(team.purseRemaining || 0) < amount) {
@@ -1155,7 +1153,6 @@ export async function startDirectTieBreak({
   amount,
 }) {
   const auction = await getAuction(auctionId);
-    console.log("amountamount",amount);
 
   if (auction.auctionFormat !== "DIRECT_SELECTION") {
     throw fail("Invalid auction format.", 409);
@@ -1308,12 +1305,21 @@ export async function closeDirectTieBreak({ auctionId, tieId, userId }) {
     success: true,
     message: "Tie-break submissions closed.",
     auction: await Auction.findById(auctionId)
-      .populate("directAuction.ties.player", "fullName category role photo")
-      .populate("directAuction.ties.eligibleTeams", "name logo purseRemaining")
+      // Tie-break players and eligible teams
+      .populate(
+        "directAuction.ties.player",
+        "fullName category role photo battingStyle bowlingStyle",
+      )
+      .populate(
+        "directAuction.ties.eligibleTeams",
+        "name logo purseRemaining squad",
+      )
+      .populate("directAuction.ties.bids.team", "name logo purseRemaining")
       .populate(
         "directAuction.ties.tieBreakRounds.bids.team",
         "name logo purseRemaining",
-      ),
+      )
+      .populate("directAuction.ties.resolvedTeam", "name logo"),
   };
 }
 
