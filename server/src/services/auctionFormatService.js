@@ -381,15 +381,36 @@ export async function getDirectSelectionSnapshot(auctionId, user) {
       ));
 
   const result = await Auction.findById(auctionId)
-    .populate("directAuction.submissions.team", "name primaryOwner")
+    // Team submissions
+    .populate("directAuction.submissions.team", "name primaryOwner logo")
     .populate(
       "directAuction.submissions.bids.player",
-      "fullName category role photo",
+      "fullName category role photo battingStyle bowlingStyle",
     )
-    .populate("directAuction.awards.team", "name")
-    .populate("directAuction.awards.player", "fullName category role photo")
-    .populate("directSelections.team", "name")
-    .populate("directSelections.player", "fullName category role photo");
+
+    // Tie-break players and eligible teams
+    .populate(
+      "directAuction.ties.player",
+      "fullName category role photo battingStyle bowlingStyle",
+    )
+    .populate(
+      "directAuction.ties.eligibleTeams",
+      "name logo purseRemaining squad",
+    )
+    .populate("directAuction.ties.bids.team", "name logo purseRemaining")
+    .populate("directAuction.ties.resolvedTeam", "name logo")
+    .populate(
+      "directAuction.awards.player",
+      "fullName category role photo battingStyle bowlingStyle",
+    )
+    .populate("directAuction.awards.team", "name logo purseRemaining")
+
+    // Direct selection history
+    .populate("directSelections.team", "name logo")
+    .populate(
+      "directSelections.player",
+      "fullName category role photo battingStyle bowlingStyle",
+    );
 
   const data = result.toObject();
 
@@ -808,10 +829,23 @@ export async function closeDirectSubmissions(auctionId, userId) {
 
         "directAuction.ties": ties.map((tie) => ({
           player: tie.player,
-          amount: tie.amount,
-          eligibleTeams: tie.teams,
-        })),
+          round: auction.directAuction.currentRound || 1,
 
+          // IMPORTANT: required by directTieSchema
+          amount: Number(tie.amount),
+
+          eligibleTeams: tie.teams,
+
+          bids: tie.bids.map((bid) => ({
+            team: bid.teamId,
+            amount: Number(bid.amount),
+          })),
+
+          tieBreakRounds: [],
+          status: "PENDING",
+          resolvedTeam: null,
+          resolvedAmount: null,
+        })),
         updatedBy: userId,
       },
     },
@@ -820,24 +854,31 @@ export async function closeDirectSubmissions(auctionId, userId) {
 
   // Fetch populated auction data
   const updatedAuction = await Auction.findById(auctionId)
-    .populate("directAuction.ties.player", "fullName category role photo")
+    .populate(
+      "directAuction.ties.player",
+      "fullName category role photo battingStyle bowlingStyle",
+    )
     .populate(
       "directAuction.ties.eligibleTeams",
       "name logo purseRemaining squad",
     )
+    .populate("directAuction.ties.bids.team", "name logo purseRemaining")
+    .populate("directAuction.ties.resolvedTeam", "name logo")
     .populate("directAuction.awards.player", "fullName category role photo")
     .populate("directAuction.awards.team", "name logo");
+
+  const populatedTies = updatedAuction.directAuction.ties || [];
 
   return {
     auction: updatedAuction,
     autoAwarded: awarded,
     autoAwardedCount: awarded.length,
-    ties,
-    tieCount: ties.length,
+    ties: populatedTies,
+    tieCount: populatedTies.length,
     failedAwards,
     failedAwardCount: failedAwards.length,
-    message: ties.length
-      ? `${awarded.length} players awarded automatically. ${ties.length} players require a tie-break.`
+    message: populatedTies.length
+      ? `${awarded.length} players awarded automatically. ${populatedTies.length} players require a tie-break.`
       : `${awarded.length} players awarded automatically. Direct Selection completed.`,
   };
 
@@ -875,6 +916,7 @@ export async function awardDirectPlayer({
   teamId,
   userId,
   remarks = "",
+  amountOverride = null,
 }) {
   const auction = await getAuction(auctionId);
 
@@ -921,12 +963,21 @@ export async function awardDirectPlayer({
 
   const winningBid = matchingBids.find((bid) => sameId(bid.team, teamId));
 
-  if (!winningBid) {
+  if (!winningBid && amountOverride === null) {
     throw fail("This team did not submit a bid for this player.", 409);
   }
 
-  const amount = Number(winningBid.amount);
+  const amount = Number(
+    amountOverride !== null ? amountOverride : winningBid.amount,
+  );
 
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    throw fail("Invalid award amount.");
+  }
+
+  const limits = getPlayerLimit(auction, player._id, player.category);
+
+  validateBidAmount(amount, limits);
   if (Number(team.purseRemaining || 0) < amount) {
     throw fail("The team's remaining purse is insufficient.", 409);
   }
@@ -1077,4 +1128,284 @@ async function syncDirectAuctionSchedule(auction) {
   );
 
   return updated || Auction.findById(auction._id);
+}
+
+// Get one tie record from an auction.
+function getDirectTie(auction, tieId) {
+  if (!validId(tieId)) {
+    throw fail("Invalid tie-break ID.");
+  }
+
+  const tie = auction.directAuction.ties.id(tieId);
+
+  if (!tie) {
+    throw fail("Tie-break record not found.", 404);
+  }
+
+  return tie;
+}
+
+// Admin: start the next round for one tied player.
+export async function startDirectTieBreak({
+  auctionId,
+  tieId,
+  userId,
+  amount,
+}) {
+  const auction = await getAuction(auctionId);
+
+  if (auction.auctionFormat !== "DIRECT_SELECTION") {
+    throw fail("Invalid auction format.", 409);
+  }
+
+  const tie = getDirectTie(auction, tieId);
+
+  if (tie.status === "RESOLVED") {
+    throw fail("This tie-break has already been resolved.", 409);
+  }
+
+  const previousRound = tie.tieBreakRounds?.at(-1);
+
+  if (previousRound?.status === "OPEN") {
+    throw fail("The current tie-break round is already open.", 409);
+  }
+
+  if (previousRound && previousRound.status !== "CLOSED") {
+    throw fail("Close the previous round first.", 409);
+  }
+
+  if (!tie.eligibleTeams?.length) {
+    throw fail("No eligible teams are available.", 409);
+  }
+
+  const nextRound = (tie.tieBreakRounds?.length || 0) + 1;
+
+  tie.tieBreakRounds.push({
+    round: nextRound,
+    status: "OPEN",
+    amount,
+    bids: [],
+    startedAt: new Date(),
+  });
+
+  tie.status = "IN_PROGRESS";
+  auction.directAuction.status = "TIE_BREAK";
+  auction.updatedBy = userId;
+
+  await auction.save();
+
+  return getDirectSelectionSnapshot(auctionId, {
+    _id: userId,
+    role: "org_admin",
+  });
+}
+
+// Team owner: submit one sealed bid for this player.
+export async function submitDirectTieBreakBid({
+  auctionId,
+  tieId,
+  teamId,
+  amount,
+  userId,
+}) {
+  const auction = await getAuction(auctionId);
+
+  if (auction.directAuction.status !== "TIE_BREAK") {
+    throw fail("Tie-break bidding is not active.", 409);
+  }
+
+  const tie = getDirectTie(auction, tieId);
+  const round = tie.tieBreakRounds?.at(-1);
+
+  if (!round || round.status !== "OPEN") {
+    throw fail("This tie-break round is not open.", 409);
+  }
+
+  const eligible = tie.eligibleTeams.some((id) => sameId(id, teamId));
+
+  if (!eligible) {
+    throw fail("Your team is not eligible for this tie-break.", 403);
+  }
+
+  const team = await getTeamForOwner(auction, teamId, userId);
+
+  if (round.bids.some((bid) => sameId(bid.team, teamId))) {
+    throw fail("Your team has already submitted a bid.", 409);
+  }
+
+  const player = await Player.findOne({
+    _id: tie.player,
+    tournament: auction.tournament,
+  });
+
+  if (!player) {
+    throw fail("Tied player not found.", 404);
+  }
+
+  const limits = getPlayerLimit(auction, player._id, player.category);
+
+  const bidAmount = validateBidAmount(amount, limits);
+
+  const previousHighest = Math.max(
+    Number(tie.amount || 0),
+    ...(round.bids || []).map((bid) => Number(bid.amount)),
+  );
+
+  if (bidAmount <= previousHighest) {
+    throw fail(`Your bid must be greater than ₹${previousHighest}.`);
+  }
+
+  if (Number(team.purseRemaining || 0) < bidAmount) {
+    throw fail("Insufficient remaining team purse.", 409);
+  }
+
+  const tournament = await getTournament(auction);
+  const maxSquadSize = getMaxSquadSize(tournament);
+
+  if ((team.squad || []).length >= maxSquadSize) {
+    throw fail("Your team squad is full.", 409);
+  }
+
+  round.bids.push({
+    team: team._id,
+    amount: bidAmount,
+    submittedAt: new Date(),
+  });
+
+  await auction.save();
+
+  return {
+    success: true,
+    message: "Tie-break bid submitted and locked.",
+  };
+}
+
+// Admin: close the current sealed-bid round.
+export async function closeDirectTieBreak({ auctionId, tieId, userId }) {
+  const auction = await getAuction(auctionId);
+  const tie = getDirectTie(auction, tieId);
+  const round = tie.tieBreakRounds?.at(-1);
+
+  if (!round || round.status !== "OPEN") {
+    throw fail("No open tie-break round found.", 409);
+  }
+
+  if (!round.bids.length) {
+    throw fail("No bids have been submitted.", 409);
+  }
+
+  round.status = "CLOSED";
+  round.closedAt = new Date();
+
+  auction.updatedBy = userId;
+
+  await auction.save();
+
+  return {
+    success: true,
+    message: "Tie-break submissions closed.",
+    auction: await Auction.findById(auctionId)
+      // Tie-break players and eligible teams
+      .populate(
+        "directAuction.ties.player",
+        "fullName category role photo battingStyle bowlingStyle",
+      )
+      .populate(
+        "directAuction.ties.eligibleTeams",
+        "name logo purseRemaining squad",
+      )
+      .populate("directAuction.ties.bids.team", "name logo purseRemaining")
+      .populate(
+        "directAuction.ties.tieBreakRounds.bids.team",
+        "name logo purseRemaining",
+      )
+      .populate("directAuction.ties.resolvedTeam", "name logo"),
+  };
+}
+
+// Admin: resolve a closed round.
+// A unique highest bid wins; equal highest bids create another round.
+export async function resolveDirectTieBreak({ auctionId, tieId, userId }) {
+  const auction = await getAuction(auctionId);
+  const tie = getDirectTie(auction, tieId);
+  const round = tie.tieBreakRounds?.at(-1);
+
+  if (!round || round.status !== "CLOSED") {
+    throw fail("Close the tie-break round before resolving it.", 409);
+  }
+
+  if (!round.bids.length) {
+    throw fail("No bids available to resolve.", 409);
+  }
+
+  const highestAmount = Math.max(
+    ...round.bids.map((bid) => Number(bid.amount)),
+  );
+
+  const highestBids = round.bids.filter(
+    (bid) => Number(bid.amount) === highestAmount,
+  );
+
+  // Another equal highest bid: narrow eligibility and repeat.
+  if (highestBids.length > 1) {
+    tie.eligibleTeams = highestBids.map((bid) => bid.team);
+    tie.amount = highestAmount;
+    tie.status = "PENDING";
+
+    await auction.save();
+
+    return {
+      success: true,
+      resolved: false,
+      message: "Another tie-break round is required.",
+      tie,
+    };
+  }
+
+  const winner = highestBids[0];
+
+  // Award using the tie-break bid rather than the original sealed bid.
+  const result = await awardDirectPlayer({
+    auctionId,
+    playerId: tie.player,
+    teamId: winner.team,
+    userId,
+    remarks: "Awarded through tie-break round.",
+    amountOverride: highestAmount,
+  });
+
+  // Re-fetch after awardDirectPlayer saves the auction.
+  const updatedAuction = await Auction.findById(auctionId);
+  const updatedTie = getDirectTie(updatedAuction, tieId);
+
+  updatedTie.status = "RESOLVED";
+  updatedTie.resolvedTeam = winner.team;
+  updatedTie.resolvedAmount = highestAmount;
+
+  const allResolved = updatedAuction.directAuction.ties.every(
+    (item) => item.status === "RESOLVED",
+  );
+
+  if (allResolved) {
+    updatedAuction.directAuction.status = "COMPLETED";
+  }
+
+  updatedAuction.updatedBy = userId;
+  await updatedAuction.save();
+
+  return {
+    success: true,
+    resolved: true,
+    message: "Tie-break winner awarded successfully.",
+    player: result.player,
+    team: result.team,
+    amount: highestAmount,
+    auction: await Auction.findById(auctionId)
+      .populate("directAuction.ties.player", "fullName category role photo")
+      .populate("directAuction.ties.eligibleTeams", "name logo purseRemaining")
+      .populate("directAuction.ties.resolvedTeam", "name logo")
+      .populate("directAuction.ties.tieBreakRounds.bids.team", "name")
+      .populate("directAuction.awards.player", "fullName category role photo")
+      .populate("directAuction.awards.team", "name logo"),
+  };
 }

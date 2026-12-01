@@ -523,370 +523,376 @@ export default function AuctionManagement() {
 
       {showForm && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/70 p-4"
+          className="fixed inset-0 z-[999] bg-black/70 p-3 sm:p-5"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) {
               setShowForm(false);
             }
           }}
         >
-          <form
-            onSubmit={submit}
-            className="my-8 w-full max-w-2xl space-y-5 rounded-2xl border border-white/10 bg-[#101c19] p-6 shadow-2xl"
-          >
-            {/* MODAL HEADER */}
+          <div className="flex h-full w-full items-start justify-center">
+            <form
+              onSubmit={submit}
+              className="w-full max-w-2xl max-h-full overflow-y-auto overscroll-contain space-y-5 rounded-2xl border border-white/10 bg-[#101c19] p-4 sm:p-6 shadow-2xl"
+            >
+              {/* MODAL HEADER */}
 
-            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-widest text-lime">
+                    Auction setup
+                  </p>
+
+                  <h2 className="mt-1 text-2xl font-black">
+                    Create / Configure Auction
+                  </h2>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setShowForm(false)}
+                  className="rounded-lg px-3 py-1 text-xl text-white/50 hover:bg-white/10"
+                >
+                  ×
+                </button>
+              </div>
+
+              {/* TOURNAMENT */}
+
               <div>
-                <p className="text-xs font-bold uppercase tracking-widest text-lime">
-                  Auction setup
-                </p>
+                <label className="mb-2 block text-xs font-bold text-emerald-100/60">
+                  Tournament *
+                </label>
 
-                <h2 className="mt-1 text-2xl font-black">
-                  Create / Configure Auction
-                </h2>
+                <select
+                  required
+                  value={form.tournamentId}
+                  onChange={(event) => {
+                    const tournamentId = event.target.value;
+
+                    const tournament = options.tournaments.find(
+                      (item) => item._id === tournamentId,
+                    );
+
+                    setForm((current) => ({
+                      ...current,
+                      tournamentId,
+                      auctionName:
+                        current.auctionName ||
+                        `${tournament?.name || "Tournament"} Auction`,
+                    }));
+                  }}
+                  disabled={Boolean(
+                    rows.find(
+                      (row) =>
+                        row.tournament._id === form.tournamentId && row.auction,
+                    ),
+                  )}
+                  className="w-full rounded-xl border border-white/10 bg-[#172722] px-4 py-3 text-sm outline-none focus:border-lime disabled:opacity-60"
+                >
+                  <option value="">Select tournament</option>
+
+                  {options.tournaments.map((tournament) => (
+                    <option key={tournament._id} value={tournament._id}>
+                      {tournament.name}
+                      {tournament.season ? ` · ${tournament.season}` : ""}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setShowForm(false)}
-                className="rounded-lg px-3 py-1 text-xl text-white/50 hover:bg-white/10"
-              >
-                ×
-              </button>
-            </div>
+              {/* AUCTION NAME */}
 
-            {/* TOURNAMENT */}
-
-            <div>
-              <label className="mb-2 block text-xs font-bold text-emerald-100/60">
-                Tournament *
-              </label>
-
-              <select
-                required
-                value={form.tournamentId}
-                onChange={(event) => {
-                  const tournamentId = event.target.value;
-
-                  const tournament = options.tournaments.find(
-                    (item) => item._id === tournamentId,
-                  );
-
-                  setForm((current) => ({
-                    ...current,
-                    tournamentId,
-                    auctionName:
-                      current.auctionName ||
-                      `${tournament?.name || "Tournament"} Auction`,
-                  }));
-                }}
-                disabled={Boolean(
-                  rows.find(
-                    (row) =>
-                      row.tournament._id === form.tournamentId && row.auction,
-                  ),
-                )}
-                className="w-full rounded-xl border border-white/10 bg-[#172722] px-4 py-3 text-sm outline-none focus:border-lime disabled:opacity-60"
-              >
-                <option value="">Select tournament</option>
-
-                {options.tournaments.map((tournament) => (
-                  <option key={tournament._id} value={tournament._id}>
-                    {tournament.name}
-                    {tournament.season ? ` · ${tournament.season}` : ""}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* AUCTION NAME */}
-
-            <div>
-              <label className="mb-2 block text-xs font-bold text-emerald-100/60">
-                Auction name
-              </label>
-
-              <input
-                value={form.auctionName}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    auctionName: event.target.value,
-                  }))
-                }
-                placeholder="Tournament Auction"
-                className="w-full rounded-xl border border-white/10 bg-[#172722] px-4 py-3 text-sm outline-none focus:border-lime"
-              />
-            </div>
-
-            {/* AUCTION FORMAT */}
-
-            <div>
-              <label className="mb-2 block text-xs font-bold text-emerald-100/60">
-                Auction Format *
-              </label>
-
-              <div className="grid gap-3">
-                {AUCTION_FORMATS.map((format) => {
-                  const selected = form.auctionFormat === format.value;
-
-                  return (
-                    <button
-                      type="button"
-                      key={format.value}
-                      onClick={() =>
-                        setForm((current) => ({
-                          ...current,
-                          auctionFormat: format.value,
-                        }))
-                      }
-                      className={`rounded-xl border p-4 text-left transition ${
-                        selected
-                          ? "border-lime bg-lime/10"
-                          : "border-white/10 bg-[#172722] hover:border-white/30"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="font-bold">{format.label}</span>
-
-                        <span
-                          className={`h-4 w-4 rounded-full border ${
-                            selected ? "border-lime bg-lime" : "border-white/30"
-                          }`}
-                        />
-                      </div>
-
-                      <p className="mt-2 text-xs leading-relaxed text-emerald-100/45">
-                        {format.description}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* FIXED SELECTION PRICE */}
-
-            {form.auctionFormat !== "LIVE_BIDDING" && (
-              <div className="rounded-xl border border-lime/20 bg-lime/5 p-4">
-                <label className="mb-2 block text-xs font-bold text-lime">
-                  Fixed Player Selection Price (₹) *
+              <div>
+                <label className="mb-2 block text-xs font-bold text-emerald-100/60">
+                  Auction name
                 </label>
 
                 <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  required
-                  value={form.selectionPrice}
+                  value={form.auctionName}
                   onChange={(event) =>
                     setForm((current) => ({
                       ...current,
-                      selectionPrice: event.target.value,
+                      auctionName: event.target.value,
                     }))
                   }
-                  className="w-full rounded-xl border border-white/10 bg-[#172722] px-4 py-3 text-lg font-black outline-none focus:border-lime"
+                  placeholder="Tournament Auction"
+                  className="w-full rounded-xl border border-white/10 bg-[#172722] px-4 py-3 text-sm outline-none focus:border-lime"
                 />
-
-                <p className="mt-2 text-xs text-emerald-100/50">
-                  Every player selected through {selectedFormat?.label} will
-                  deduct{" "}
-                  <strong className="text-lime">
-                    {formatPoints(form.selectionPrice)}
-                  </strong>{" "}
-                  from the selecting team's remaining purse.
-                </p>
-
-                <p className="mt-2 text-[11px] text-emerald-100/35">
-                  Example: A team with ₹50,000 purse selecting 3 players at ₹500
-                  each will have ₹48,500 remaining.
-                </p>
               </div>
-            )}
 
-            {/* AUCTIONEERS */}
+              {/* AUCTION FORMAT */}
 
-            <div>
-              <label className="mb-2 block text-xs font-bold text-emerald-100/60">
-                Assign auctioneers
-              </label>
+              <div>
+                <label className="mb-2 block text-xs font-bold text-emerald-100/60">
+                  Auction Format *
+                </label>
 
-              <div className="max-h-44 space-y-2 overflow-y-auto rounded-xl border border-white/10 bg-[#172722] p-3">
-                {options.auctioneers.length ? (
-                  options.auctioneers.map((auctioneer) => (
-                    <label
-                      key={auctioneer._id}
-                      className="flex cursor-pointer items-center gap-3 rounded-lg p-2 hover:bg-white/5"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={form.auctioneerIds.includes(
-                          String(auctioneer._id),
-                        )}
-                        onChange={() =>
-                          toggleAuctioneer(String(auctioneer._id))
+                <div className="grid gap-3">
+                  {AUCTION_FORMATS.map((format) => {
+                    const selected = form.auctionFormat === format.value;
+
+                    return (
+                      <button
+                        type="button"
+                        key={format.value}
+                        onClick={() =>
+                          setForm((current) => ({
+                            ...current,
+                            auctionFormat: format.value,
+                          }))
                         }
-                        className="h-4 w-4 accent-lime"
-                      />
+                        className={`rounded-xl border p-4 text-left transition ${
+                          selected
+                            ? "border-lime bg-lime/10"
+                            : "border-white/10 bg-[#172722] hover:border-white/30"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="font-bold">{format.label}</span>
 
-                      <span className="text-sm">
-                        {auctioneer.name}
+                          <span
+                            className={`h-4 w-4 rounded-full border ${
+                              selected
+                                ? "border-lime bg-lime"
+                                : "border-white/30"
+                            }`}
+                          />
+                        </div>
 
-                        <span className="ml-2 text-xs text-white/40">
-                          {auctioneer.email}
+                        <p className="mt-2 text-xs leading-relaxed text-emerald-100/45">
+                          {format.description}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* FIXED SELECTION PRICE */}
+
+              {form.auctionFormat !== "LIVE_BIDDING" && (
+                <div className="rounded-xl border border-lime/20 bg-lime/5 p-4">
+                  <label className="mb-2 block text-xs font-bold text-lime">
+                    Fixed Player Selection Price (₹) *
+                  </label>
+
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    required
+                    value={form.selectionPrice}
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        selectionPrice: event.target.value,
+                      }))
+                    }
+                    className="w-full rounded-xl border border-white/10 bg-[#172722] px-4 py-3 text-lg font-black outline-none focus:border-lime"
+                  />
+
+                  <p className="mt-2 text-xs text-emerald-100/50">
+                    Every player selected through {selectedFormat?.label} will
+                    deduct{" "}
+                    <strong className="text-lime">
+                      {formatPoints(form.selectionPrice)}
+                    </strong>{" "}
+                    from the selecting team's remaining purse.
+                  </p>
+
+                  <p className="mt-2 text-[11px] text-emerald-100/35">
+                    Example: A team with ₹50,000 purse selecting 3 players at
+                    ₹500 each will have ₹48,500 remaining.
+                  </p>
+                </div>
+              )}
+
+              {/* AUCTIONEERS */}
+
+              <div>
+                <label className="mb-2 block text-xs font-bold text-emerald-100/60">
+                  Assign auctioneers
+                </label>
+
+                <div className="max-h-44 space-y-2 overflow-y-auto rounded-xl border border-white/10 bg-[#172722] p-3">
+                  {options.auctioneers.length ? (
+                    options.auctioneers.map((auctioneer) => (
+                      <label
+                        key={auctioneer._id}
+                        className="flex cursor-pointer items-center gap-3 rounded-lg p-2 hover:bg-white/5"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={form.auctioneerIds.includes(
+                            String(auctioneer._id),
+                          )}
+                          onChange={() =>
+                            toggleAuctioneer(String(auctioneer._id))
+                          }
+                          className="h-4 w-4 accent-lime"
+                        />
+
+                        <span className="text-sm">
+                          {auctioneer.name}
+
+                          <span className="ml-2 text-xs text-white/40">
+                            {auctioneer.email}
+                          </span>
                         </span>
-                      </span>
-                    </label>
-                  ))
-                ) : (
-                  <p className="p-2 text-xs text-amber-200">
-                    No active auctioneers found in this organization. Create or
-                    activate auctioneer accounts first.
-                  </p>
-                )}
-              </div>
-
-              <p className="mt-1 text-[11px] text-white/35">
-                Only active auctioneer accounts from this organization are
-                listed.
-              </p>
-            </div>
-
-            {/* TIMER / RESERVE / SCHEDULE */}
-
-            <div className="grid gap-4 sm:grid-cols-3">
-              <div>
-                <label className="mb-2 block text-xs font-bold text-emerald-100/60">
-                  Bid timer (seconds)
-                </label>
-
-                <input
-                  type="number"
-                  min="5"
-                  max="300"
-                  required
-                  value={form.timerSeconds}
-                  disabled={form.auctionFormat !== "LIVE_BIDDING"}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      timerSeconds: event.target.value,
-                    }))
-                  }
-                  className="w-full rounded-xl border border-white/10 bg-[#172722] px-3 py-3 text-sm disabled:opacity-40"
-                />
-
-                {form.auctionFormat !== "LIVE_BIDDING" && (
-                  <p className="mt-1 text-[10px] text-white/35">
-                    Used for live bidding only.
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label className="mb-2 block text-xs font-bold text-emerald-100/60">
-                  Reserve per slot
-                </label>
-
-                <input
-                  type="number"
-                  min="0"
-                  required
-                  value={form.minimumReservePerSlot}
-                  disabled={form.auctionFormat !== "LIVE_BIDDING"}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      minimumReservePerSlot: event.target.value,
-                    }))
-                  }
-                  className="w-full rounded-xl border border-white/10 bg-[#172722] px-3 py-3 text-sm disabled:opacity-40"
-                />
-              </div>
-
-              <div>
-                <label className="mb-2 block text-xs font-bold text-emerald-100/60">
-                  Schedule (optional)
-                </label>
-
-                <input
-                  type="datetime-local"
-                  value={form.scheduledAt}
-                  onChange={(event) =>
-                    setForm((current) => ({
-                      ...current,
-                      scheduledAt: event.target.value,
-                    }))
-                  }
-                  className="w-full rounded-xl border border-white/10 bg-[#172722] px-3 py-3 text-sm [color-scheme:dark]"
-                />
-              </div>
-            </div>
-
-            {/* FORMAT SUMMARY */}
-
-            <div className="rounded-xl border border-white/10 bg-[#172722] p-4">
-              <p className="text-xs font-bold uppercase tracking-widest text-emerald-100/40">
-                Configuration summary
-              </p>
-
-              <div className="mt-3 space-y-2 text-sm">
-                <div className="flex justify-between gap-3">
-                  <span className="text-emerald-100/50">Format</span>
-
-                  <span className="font-bold">{selectedFormat?.label}</span>
+                      </label>
+                    ))
+                  ) : (
+                    <p className="p-2 text-xs text-amber-200">
+                      No active auctioneers found in this organization. Create
+                      or activate auctioneer accounts first.
+                    </p>
+                  )}
                 </div>
 
-                <div className="flex justify-between gap-3">
-                  <span className="text-emerald-100/50">
-                    Player selection charge
-                  </span>
+                <p className="mt-1 text-[11px] text-white/35">
+                  Only active auctioneer accounts from this organization are
+                  listed.
+                </p>
+              </div>
 
-                  <span className="font-bold text-lime">
-                    {form.auctionFormat === "LIVE_BIDDING"
-                      ? "Based on winning bid"
-                      : formatPoints(form.selectionPrice)}
-                  </span>
+              {/* TIMER / RESERVE / SCHEDULE */}
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="mb-2 block text-xs font-bold text-emerald-100/60">
+                    Bid timer (seconds)
+                  </label>
+
+                  <input
+                    type="number"
+                    min="5"
+                    max="300"
+                    required
+                    value={form.timerSeconds}
+                    disabled={form.auctionFormat !== "LIVE_BIDDING"}
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        timerSeconds: event.target.value,
+                      }))
+                    }
+                    className="w-full rounded-xl border border-white/10 bg-[#172722] px-3 py-3 text-sm disabled:opacity-40"
+                  />
+
+                  {form.auctionFormat !== "LIVE_BIDDING" && (
+                    <p className="mt-1 text-[10px] text-white/35">
+                      Used for live bidding only.
+                    </p>
+                  )}
                 </div>
 
-                <div className="flex justify-between gap-3">
-                  <span className="text-emerald-100/50">
-                    Assigned auctioneers
-                  </span>
+                <div>
+                  <label className="mb-2 block text-xs font-bold text-emerald-100/60">
+                    Reserve per slot
+                  </label>
 
-                  <span className="font-bold">{form.auctioneerIds.length}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={form.minimumReservePerSlot}
+                    disabled={form.auctionFormat !== "LIVE_BIDDING"}
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        minimumReservePerSlot: event.target.value,
+                      }))
+                    }
+                    className="w-full rounded-xl border border-white/10 bg-[#172722] px-3 py-3 text-sm disabled:opacity-40"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-xs font-bold text-emerald-100/60">
+                    Schedule (optional)
+                  </label>
+
+                  <input
+                    type="datetime-local"
+                    value={form.scheduledAt}
+                    onChange={(event) =>
+                      setForm((current) => ({
+                        ...current,
+                        scheduledAt: event.target.value,
+                      }))
+                    }
+                    className="w-full rounded-xl border border-white/10 bg-[#172722] px-3 py-3 text-sm [color-scheme:dark]"
+                  />
                 </div>
               </div>
-            </div>
 
-            {/* FORM ERROR */}
+              {/* FORMAT SUMMARY */}
 
-            {error && (
-              <p className="rounded-lg bg-red-400/10 p-3 text-sm text-red-200">
-                {error}
-              </p>
-            )}
+              <div className="rounded-xl border border-white/10 bg-[#172722] p-4">
+                <p className="text-xs font-bold uppercase tracking-widest text-emerald-100/40">
+                  Configuration summary
+                </p>
 
-            {/* FORM ACTIONS */}
+                <div className="mt-3 space-y-2 text-sm">
+                  <div className="flex justify-between gap-3">
+                    <span className="text-emerald-100/50">Format</span>
 
-            <div className="flex justify-end gap-2 border-t border-white/10 pt-4">
-              <button
-                type="button"
-                onClick={() => setShowForm(false)}
-                className="rounded-xl border border-white/10 px-4 py-3 text-sm font-bold"
-              >
-                Cancel
-              </button>
+                    <span className="font-bold">{selectedFormat?.label}</span>
+                  </div>
 
-              <button
-                disabled={saving || !form.tournamentId}
-                className="rounded-xl bg-lime px-5 py-3 text-sm font-black text-pitch disabled:opacity-50"
-              >
-                {saving ? "Saving..." : "Save Auction"}
-              </button>
-            </div>
-          </form>
+                  <div className="flex justify-between gap-3">
+                    <span className="text-emerald-100/50">
+                      Player selection charge
+                    </span>
+
+                    <span className="font-bold text-lime">
+                      {form.auctionFormat === "LIVE_BIDDING"
+                        ? "Based on winning bid"
+                        : formatPoints(form.selectionPrice)}
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between gap-3">
+                    <span className="text-emerald-100/50">
+                      Assigned auctioneers
+                    </span>
+
+                    <span className="font-bold">
+                      {form.auctioneerIds.length}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* FORM ERROR */}
+
+              {error && (
+                <p className="rounded-lg bg-red-400/10 p-3 text-sm text-red-200">
+                  {error}
+                </p>
+              )}
+
+              {/* FORM ACTIONS */}
+
+              <div className="flex justify-end gap-2 border-t border-white/10 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setShowForm(false)}
+                  className="rounded-xl border border-white/10 px-4 py-3 text-sm font-bold"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  disabled={saving || !form.tournamentId}
+                  className="rounded-xl bg-lime px-5 py-3 text-sm font-black text-pitch disabled:opacity-50"
+                >
+                  {saving ? "Saving..." : "Save Auction"}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>
