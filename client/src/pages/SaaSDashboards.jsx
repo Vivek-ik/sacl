@@ -3101,7 +3101,7 @@ function EditPlayerModal({ player, onClose, onSaved }) {
                 name="role"
                 value={form.role}
                 onChange={handleChange}
-                placeholder="e.g. all_rounder"
+                placeholder="e.g. all rounder"
                 className={inputClass}
                 required
               />

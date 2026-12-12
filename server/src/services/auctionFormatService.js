@@ -589,20 +589,17 @@ export async function submitDirectBids({ auctionId, teamId, bids, userId }) {
   if (!Array.isArray(bids) || bids.length === 0) {
     throw fail("Select at least one player and enter a bid.");
   }
-
-  const maxSquadSize = 13;
+  const tournament = await getTournament(auction);
+  const maxSquadSize = getMaxSquadSize(tournament);
   const currentSquadSize = getDirectTeamPlayerCount(team);
   const remainingSlots = Math.max(0, maxSquadSize - currentSquadSize);
 
   if (remainingSlots === 0) {
-    throw fail("Your team has already reached the 13-player limit.", 409);
+    throw fail("Your team has already reached the squad limit.", 409);
   }
 
-  if (bids.length > remainingSlots) {
-    throw fail(
-      `Your team has only ${remainingSlots} squad slots remaining.`,
-      409,
-    );
+  if (!Array.isArray(bids) || bids.length === 0) {
+    throw fail("Select at least one player and enter a bid.");
   }
 
   const playerIds = bids.map((bid) => String(bid.player));
@@ -612,6 +609,24 @@ export async function submitDirectBids({ auctionId, teamId, bids, userId }) {
     new Set(playerIds).size !== playerIds.length
   ) {
     throw fail("Invalid or duplicate player selection.");
+  }
+
+  // Validate preference ranks.
+  const priorities = bids.map((bid) => Number(bid.priority));
+
+  if (
+    priorities.some(
+      (priority) => !Number.isSafeInteger(priority) || priority < 1,
+    ) ||
+    new Set(priorities).size !== priorities.length
+  ) {
+    throw fail("Each player must have a unique preference rank.");
+  }
+
+  const sortedPriorities = [...priorities].sort((a, b) => a - b);
+
+  if (sortedPriorities.some((priority, index) => priority !== index + 1)) {
+    throw fail("Preference ranks must be consecutive, starting from 1.");
   }
 
   const players = await Player.find({
@@ -629,8 +644,6 @@ export async function submitDirectBids({ auctionId, teamId, bids, userId }) {
     players.map((player) => [String(player._id), player]),
   );
 
-  let totalBid = 0;
-
   const cleanBids = bids.map((bid) => {
     const player = playerMap.get(String(bid.player));
 
@@ -638,17 +651,21 @@ export async function submitDirectBids({ auctionId, teamId, bids, userId }) {
 
     const amount = validateBidAmount(bid.amount, limits);
 
-    totalBid += amount;
+    // Each bid is an alternative, not a simultaneous purchase.
+    // Validate each bid individually, not their combined total.
+    if (amount > Number(team.purseRemaining || 0)) {
+      throw fail(
+        `Your bid for ${player.fullName} exceeds your remaining purse.`,
+      );
+    }
 
     return {
       player: player._id,
       amount,
+      priority: Number(bid.priority),
     };
   });
 
-  if (totalBid > Number(team.purseRemaining || 0)) {
-    throw fail("Your total submitted bids exceed your remaining purse.");
-  }
 
   // Atomic lock: prevents simultaneous duplicate submissions.
   const updatedAuction = await Auction.findOneAndUpdate(
@@ -709,8 +726,7 @@ export async function closeDirectSubmissions(auctionId, userId) {
     throw fail("There is no open submission window.", 409);
   }
 
-  // Atomically close submissions so they cannot be changed
-  // while the organizer is processing the results.
+  // Lock submissions. Only one request can start allocation.
   const lockedAuction = await Auction.findOneAndUpdate(
     {
       _id: auction._id,
@@ -730,157 +746,252 @@ export async function closeDirectSubmissions(auctionId, userId) {
     throw fail("Submissions have already been closed.", 409);
   }
 
-  // Group all bids by player.
-  const bidsByPlayer = new Map();
+  const submissions = lockedAuction.directAuction.submissions || [];
 
-  for (const submission of lockedAuction.directAuction.submissions || []) {
-    for (const bid of submission.bids || []) {
-      const playerId = String(bid.player?._id || bid.player);
+  const tournament = await getTournament(lockedAuction);
+  const maxSquadSize = getMaxSquadSize(tournament);
 
-      if (!bidsByPlayer.has(playerId)) {
-        bidsByPlayer.set(playerId, []);
+  const teams = await getApprovedTeams(lockedAuction);
+
+  const teamMap = new Map(teams.map((team) => [String(team._id), team]));
+
+  // Load existing squad players to enforce one player per category.
+  const squadPlayerIds = teams.flatMap((team) =>
+    (team.squad || []).map((id) => id),
+  );
+
+  const squadPlayers = squadPlayerIds.length
+    ? await Player.find({ _id: { $in: squadPlayerIds } })
+        .select("_id category")
+        .lean()
+    : [];
+
+  const squadPlayerMap = new Map(
+    squadPlayers.map((player) => [String(player._id), player]),
+  );
+
+  // Categories already represented in each team's squad.
+  const wonCategories = new Map();
+
+  for (const team of teams) {
+    const categories = new Set();
+
+    for (const playerId of team.squad || []) {
+      const player = squadPlayerMap.get(String(playerId));
+
+      if (player?.category) {
+        categories.add(String(player.category).toUpperCase());
       }
-
-      bidsByPlayer.get(playerId).push({
-        teamId: submission.team?._id || submission.team,
-        amount: Number(bid.amount),
-      });
     }
+
+    wonCategories.set(String(team._id), categories);
   }
 
-  const awarded = [];
-  const ties = [];
-  const failedAwards = [];
+  // Include any previous awards as well.
+  const previousAwards = lockedAuction.directAuction.awards || [];
 
   const alreadyAwarded = new Set(
-    (lockedAuction.directAuction.awards || []).map((award) =>
-      String(award.player?._id || award.player),
-    ),
+    previousAwards.map((award) => String(award.player?._id || award.player)),
   );
 
-  // Process each player independently.
-  for (const [playerId, playerBids] of bidsByPlayer.entries()) {
-    if (alreadyAwarded.has(playerId) || !playerBids.length) {
-      continue;
+  const previousAwardPlayerIds = [...alreadyAwarded];
+
+  const previousAwardPlayers = previousAwardPlayerIds.length
+    ? await Player.find({
+        _id: { $in: previousAwardPlayerIds },
+      })
+        .select("_id category")
+        .lean()
+    : [];
+
+  const previousAwardPlayerMap = new Map(
+    previousAwardPlayers.map((player) => [String(player._id), player]),
+  );
+
+  for (const award of previousAwards) {
+    const teamId = String(award.team?._id || award.team);
+    const playerId = String(award.player?._id || award.player);
+
+    const player = previousAwardPlayerMap.get(playerId);
+
+    if (player?.category && wonCategories.has(teamId)) {
+      wonCategories.get(teamId).add(String(player.category).toUpperCase());
     }
+  }
 
-    const highestAmount = Math.max(...playerBids.map((bid) => bid.amount));
+  // Flatten all sealed bids.
+  const allBids = [];
 
-    const highestBids = playerBids.filter(
-      (bid) => bid.amount === highestAmount,
-    );
+  for (const submission of submissions) {
+    const teamId = String(submission.team?._id || submission.team);
 
-    // Equal highest bids: do not award automatically.
-    if (highestBids.length > 1) {
-      ties.push({
-        player: playerId,
-        amount: highestAmount,
-        teams: highestBids.map((bid) => String(bid.teamId)),
-        bids: highestBids,
-      });
-
-      continue;
-    }
-
-    const winner = highestBids[0];
-
-    try {
-      // Reuse existing award logic. It checks:
-      // - Player availability
-      // - Team purse
-      // - Team squad capacity
-      // - Duplicate awards
-      // - Player SOLD status
-      // - Team purse deduction and squad update
-      const result = await awardDirectPlayer({
-        auctionId,
-        playerId,
-        teamId: winner.teamId,
-        userId,
-        remarks: "Automatically awarded to the highest bidder.",
-      });
-
-      awarded.push({
-        player: result.player,
-        team: result.team,
-        amount: result.amount,
-      });
-
-      alreadyAwarded.add(playerId);
-    } catch (error) {
-      // Keep processing other players if one award fails.
-      failedAwards.push({
-        player: playerId,
-        team: String(winner.teamId),
-        amount: winner.amount,
-        reason: error.message,
+    for (const bid of submission.bids || []) {
+      allBids.push({
+        teamId,
+        playerId: String(bid.player?._id || bid.player),
+        amount: Number(bid.amount),
+        priority: Number(bid.priority || 1),
       });
     }
   }
 
-  // Set final auction state.
-  const finalStatus = ties.length ? "TIE_BREAK" : "COMPLETED";
+  const maxPriority = Math.max(0, ...allBids.map((bid) => bid.priority));
 
-  await Auction.findByIdAndUpdate(
-    auctionId,
-    {
-      $set: {
-        "directAuction.status": finalStatus,
+  const awarded = [];
+  const failedAwards = [];
+  const processedPlayers = new Set(alreadyAwarded);
 
-        "directAuction.ties": ties.map((tie) => ({
-          player: tie.player,
-          round: auction.directAuction.currentRound || 1,
+  /*
+   * Process preference 1 for every team,
+   * then preference 2, preference 3, etc.
+   *
+   * No second bidding round is created.
+   */
+  for (let priority = 1; priority <= maxPriority; priority++) {
+    const priorityBids = allBids.filter((bid) => bid.priority === priority);
 
-          // IMPORTANT: required by directTieSchema
-          amount: Number(tie.amount),
+    // Group this preference level by player.
+    const bidsByPlayer = new Map();
 
-          eligibleTeams: tie.teams,
+    for (const bid of priorityBids) {
+      if (!bidsByPlayer.has(bid.playerId)) {
+        bidsByPlayer.set(bid.playerId, []);
+      }
 
-          bids: tie.bids.map((bid) => ({
-            team: bid.teamId,
-            amount: Number(bid.amount),
-          })),
+      bidsByPlayer.get(bid.playerId).push(bid);
+    }
 
-          tieBreakRounds: [],
-          status: "PENDING",
-          resolvedTeam: null,
-          resolvedAmount: null,
-        })),
-        updatedBy: userId,
-      },
+    for (const [playerId, playerBids] of bidsByPlayer) {
+      if (processedPlayers.has(playerId)) continue;
+
+      const player = await Player.findOne({
+        _id: playerId,
+        tournament: lockedAuction.tournament,
+        approvalStatus: "approved",
+        auctionStatus: "AVAILABLE",
+      });
+
+      if (!player) {
+        processedPlayers.add(playerId);
+        continue;
+      }
+
+      const category = String(player.category || "").toUpperCase();
+
+      // Only teams still eligible in this category can compete.
+      const eligibleBids = [];
+
+      for (const bid of playerBids) {
+        const team = teamMap.get(bid.teamId);
+
+        if (!team) continue;
+
+        const teamCategories = wonCategories.get(bid.teamId) || new Set();
+
+        // A team can win only one player in each category.
+        if (teamCategories.has(category)) continue;
+
+        const freshTeam = await Team.findOne({
+          _id: bid.teamId,
+          organization: lockedAuction.organization,
+          tournament: lockedAuction.tournament,
+          approvalStatus: "approved",
+        }).select("name purseRemaining squad");
+
+        if (!freshTeam) continue;
+
+        if ((freshTeam.squad || []).length >= maxSquadSize) {
+          continue;
+        }
+
+        if (Number(freshTeam.purseRemaining || 0) < bid.amount) {
+          continue;
+        }
+
+        eligibleBids.push({
+          ...bid,
+          team: freshTeam,
+          squadSize: (freshTeam.squad || []).length,
+        });
+      }
+
+      if (!eligibleBids.length) continue;
+
+      /*
+       * One-shot tie resolution:
+       * 1. Highest bid
+       * 2. Lowest current squad size
+       * 3. Lexicographically lowest team ID
+       */
+      eligibleBids.sort((a, b) => {
+        if (b.amount !== a.amount) {
+          return b.amount - a.amount;
+        }
+
+        if (a.squadSize !== b.squadSize) {
+          return a.squadSize - b.squadSize;
+        }
+
+        return a.teamId.localeCompare(b.teamId);
+      });
+
+      // Try candidates in tie-break order.
+      // If the first candidate becomes ineligible due to a concurrent
+      // update, attempt the next valid candidate.
+      for (const candidate of eligibleBids) {
+        try {
+          const result = await awardDirectPlayer({
+            auctionId,
+            playerId,
+            teamId: candidate.teamId,
+            userId,
+            amountOverride: candidate.amount,
+            remarks: `Smart allocation: preference ${priority}`,
+          });
+
+          awarded.push({
+            player: result.player,
+            team: result.team,
+            amount: result.amount,
+            priority,
+          });
+
+          processedPlayers.add(playerId);
+
+          // Refresh category eligibility for this team.
+          wonCategories.get(candidate.teamId).add(category);
+
+          break;
+        } catch (error) {
+          failedAwards.push({
+            player: playerId,
+            team: candidate.teamId,
+            amount: candidate.amount,
+            priority,
+            reason: error.message,
+          });
+
+          // If another process sold this player, stop trying candidates.
+          const currentPlayer =
+            await Player.findById(playerId).select("auctionStatus");
+
+          if (!currentPlayer || currentPlayer.auctionStatus !== "AVAILABLE") {
+            processedPlayers.add(playerId);
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  // No second tie-break round. No pending ties.
+  await Auction.findByIdAndUpdate(auctionId, {
+    $set: {
+      "directAuction.status": "COMPLETED",
+      "directAuction.ties": [],
+      updatedBy: userId,
     },
-    { new: true },
-  );
-
-  // Fetch populated auction data
-  const updatedAuction = await Auction.findById(auctionId)
-    .populate(
-      "directAuction.ties.player",
-      "fullName category role photo battingStyle bowlingStyle",
-    )
-    .populate(
-      "directAuction.ties.eligibleTeams",
-      "name logo purseRemaining squad",
-    )
-    .populate("directAuction.ties.bids.team", "name logo purseRemaining")
-    .populate("directAuction.ties.resolvedTeam", "name logo")
-    .populate("directAuction.awards.player", "fullName category role photo")
-    .populate("directAuction.awards.team", "name logo");
-
-  const populatedTies = updatedAuction.directAuction.ties || [];
-
-  return {
-    auction: updatedAuction,
-    autoAwarded: awarded,
-    autoAwardedCount: awarded.length,
-    ties: populatedTies,
-    tieCount: populatedTies.length,
-    failedAwards,
-    failedAwardCount: failedAwards.length,
-    message: populatedTies.length
-      ? `${awarded.length} players awarded automatically. ${populatedTies.length} players require a tie-break.`
-      : `${awarded.length} players awarded automatically. Direct Selection completed.`,
-  };
+  });
 
   const snapshot = await getDirectSelectionSnapshot(auctionId, {
     _id: userId,
@@ -889,21 +1000,13 @@ export async function closeDirectSubmissions(auctionId, userId) {
 
   return {
     ...snapshot,
-
     autoAwarded: awarded,
     autoAwardedCount: awarded.length,
-
-    ties,
-    tieCount: ties.length,
-
+    ties: [],
+    tieCount: 0,
     failedAwards,
     failedAwardCount: failedAwards.length,
-
-    message: ties.length
-      ? `${awarded.length} player(s) awarded automatically. ${ties.length} player(s) require a tie-break.`
-      : failedAwards.length
-        ? `${awarded.length} player(s) awarded. ${failedAwards.length} award(s) need attention.`
-        : `${awarded.length} player(s) awarded automatically. Direct Selection is completed.`,
+    message: `Smart allocation completed. ${awarded.length} player(s) awarded automatically.`,
   };
 }
 

@@ -10,6 +10,16 @@ const CATEGORY_DEFAULTS = {
   D: { min: 500, max: 3000 },
 };
 
+const DEFAULT_CATEGORY_QUOTAS = {
+  ICONIC: 1,
+  A: 3,
+  B: 3,
+  C: 3,
+  D: 3,
+};
+
+const CATEGORY_ORDER = ["ICONIC", "A", "B", "C", "D"];
+
 const money = (value) =>
   `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 
@@ -17,14 +27,8 @@ const idOf = (value) => String(value?._id || value?.id || value || "");
 
 const getLimits = (player, direct) => {
   const category = String(player?.category || "").toUpperCase();
-
-  const defaults = CATEGORY_DEFAULTS[category] || {
-    min: 500,
-    max: 3000,
-  };
-
+  const defaults = CATEGORY_DEFAULTS[category] || { min: 500, max: 3000 };
   const categoryLimits = direct?.categoryLimits?.[category] || {};
-
   const playerLimits =
     (direct?.playerBidLimits || []).find(
       (item) => idOf(item.player) === idOf(player),
@@ -34,6 +38,28 @@ const getLimits = (player, direct) => {
     min: Number(playerLimits.min ?? categoryLimits.min ?? defaults.min),
     max: Number(playerLimits.max ?? categoryLimits.max ?? defaults.max),
   };
+};
+
+const roleLabel = (player) =>
+  player?.role || player?.playingRole || player?.playerRole || "Player";
+
+const roleGroup = (player) => {
+  const role = String(roleLabel(player)).toUpperCase();
+  if (role.includes("ALL")) return "ALL-ROUNDER";
+  if (role.includes("WICKET") || role.includes("KEEPER") || role === "WK")
+    return "WICKETKEEPER";
+  if (role.includes("BOWL")) return "BOWLER";
+  if (role.includes("BAT")) return "BATSMAN";
+  return "OTHER";
+};
+
+const roleIcon = (player) => {
+  const role = String(roleLabel(player)).toUpperCase();
+  if (role.includes("BOWL")) return "🎯";
+  if (role.includes("ALL")) return "⚡";
+  if (role.includes("BAT")) return "🏏";
+  if (role.includes("WICKET")) return "🧤";
+  return "🏏";
 };
 
 export default function DirectSelectionPanel({
@@ -48,21 +74,19 @@ export default function DirectSelectionPanel({
 }) {
   const [bidAmounts, setBidAmounts] = useState({});
   const [selectedPlayers, setSelectedPlayers] = useState([]);
-  // const [winnerSelections, setWinnerSelections] = useState({});
-  // const [awardRemarks, setAwardRemarks] = useState({});
+  const [activePlayerId, setActivePlayerId] = useState("");
   const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("ALL");
+  const [categoryFilter, setCategoryFilter] = useState("ICONIC");
   const [roleFilter, setRoleFilter] = useState("ALL");
-  const [battingFilter, setBattingFilter] = useState("ALL");
-  const [bowlingFilter, setBowlingFilter] = useState("ALL");
+  const [visiblePlayerCount, setVisiblePlayerCount] = useState(6);
   const [busy, setBusy] = useState(false);
-  const [tieBidAmounts, setTieBidAmounts] = useState({});
+  const [draftLoadedFor, setDraftLoadedFor] = useState(null);
+  const [playerModal, setPlayerModal] = useState(null);
 
   const direct = formatState?.auction?.directAuction || {};
   const status = direct.status || "DRAFT";
   const submissions = direct.submissions || [];
   const awards = direct.awards || [];
-  const ties = direct.ties || [];
   const mySubmission = submissions.find(
     (submission) => idOf(submission.team) === idOf(selectedTeam),
   );
@@ -71,100 +95,58 @@ export default function DirectSelectionPanel({
   const scheduledAt = auction.scheduledAt
     ? new Date(auction.scheduledAt)
     : null;
-
-  const isScheduled = scheduledAt && scheduledAt > new Date();
+  const isScheduled = Boolean(scheduledAt && scheduledAt > new Date());
   const canSubmit =
     status === "SUBMISSION_OPEN" && !mySubmission && !isScheduled;
 
-  // Refresh the state at scheduledAt so the backend can transition the
-  // Direct Selection status automatically when the scheduled time arrives.
-  useEffect(() => {
-    if (status !== "DRAFT" || !scheduledAt || !onRefresh) return undefined;
-
-    const delay = Math.max(0, scheduledAt.getTime() - Date.now());
-    const timer = window.setTimeout(() => {
-      Promise.resolve(onRefresh()).catch((error) => {
-        console.error("Unable to refresh scheduled auction state:", error);
-      });
-    }, delay);
-
-    return () => window.clearTimeout(timer);
-  }, [status, auction.scheduledAt, onRefresh]);
-
-  const [draftLoadedFor, setDraftLoadedFor] = useState(null);
-
   const teamId = idOf(selectedTeam);
-
   const draftStorageKey =
     auctionId && teamId ? `direct-auction-draft:${auctionId}:${teamId}` : null;
 
-  // Restore the team's saved selection and bid amounts.
+  // Restore a team's unsent preferences when they return to this screen.
   useEffect(() => {
     if (!draftStorageKey) {
       setSelectedPlayers([]);
       setBidAmounts({});
+      setActivePlayerId("");
       setDraftLoadedFor(null);
       return;
     }
 
     setDraftLoadedFor(null);
-
     try {
-      const savedDraft =
-        typeof window !== "undefined"
-          ? window.localStorage.getItem(draftStorageKey)
-          : null;
-
-      if (savedDraft) {
-        const parsed = JSON.parse(savedDraft);
-
+      const saved = window.localStorage.getItem(draftStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
         setSelectedPlayers(
           Array.isArray(parsed.selectedPlayers) ? parsed.selectedPlayers : [],
         );
-
-        setBidAmounts(
-          parsed.bidAmounts && typeof parsed.bidAmounts === "object"
-            ? parsed.bidAmounts
-            : {},
-        );
+        setBidAmounts(parsed.bidAmounts || {});
       } else {
         setSelectedPlayers([]);
         setBidAmounts({});
       }
     } catch (error) {
-      console.error("Unable to restore auction draft:", error);
+      console.error("Unable to restore auction preferences:", error);
       setSelectedPlayers([]);
       setBidAmounts({});
     }
-
     setDraftLoadedFor(draftStorageKey);
   }, [draftStorageKey]);
 
-  // Save every selection and bid change automatically.
   useEffect(() => {
     if (!draftStorageKey || draftLoadedFor !== draftStorageKey) return;
-
-    // Submitted bids are already stored in the backend.
     if (mySubmission) {
-      if (typeof window !== "undefined") {
-        window.localStorage.removeItem(draftStorageKey);
-      }
+      window.localStorage.removeItem(draftStorageKey);
       return;
     }
-
     try {
-      if (typeof window !== "undefined") {
-        window.localStorage.setItem(
-          draftStorageKey,
-          JSON.stringify({
-            selectedPlayers,
-            bidAmounts,
-            updatedAt: new Date().toISOString(),
-          }),
-        );
-      }
+      window.localStorage.setItem(
+        draftStorageKey,
+        JSON.stringify({ selectedPlayers, bidAmounts }),
+      );
     } catch (error) {
-      console.error("Unable to save auction draft:", error);
+      console.error("Unable to save auction preferences:", error);
     }
   }, [
     draftStorageKey,
@@ -174,1130 +156,1217 @@ export default function DirectSelectionPanel({
     mySubmission,
   ]);
 
-  const getPlayerRole = (player) =>
-    player.role || player.playingRole || player.playerRole || "";
+  const categories = useMemo(() => {
+    const found = new Set(
+      players
+        .map((player) => String(player.category || "").toUpperCase())
+        .filter(Boolean),
+    );
+    const preferredOrder = ["ICONIC", "A", "B", "C", "D"];
+    return [
+      ...preferredOrder.filter((category) => found.has(category)),
+      ...[...found]
+        .filter((category) => !preferredOrder.includes(category))
+        .sort(),
+    ];
+  }, [players]);
 
-  const getBattingStyle = (player) =>
-    player.battingStyle || player.batting || "";
+  // Keep the screen focused on one player category at a time.
+  const activeCategory = categories.includes(categoryFilter)
+    ? categoryFilter
+    : categories[0] || "ALL";
 
-  const getBowlingStyle = (player) =>
-    player.bowlingStyle || player.bowling || "";
-
-  const getUniqueOptions = (values) =>
-    [
-      ...new Set(
-        values.map((value) => String(value || "").trim()).filter(Boolean),
+  const categoryPlayers = useMemo(
+    () =>
+      players.filter(
+        (player) =>
+          String(player.category || "").toUpperCase() === activeCategory,
       ),
-    ].sort((a, b) => a.localeCompare(b));
-
-  const filterOptions = useMemo(
-    () => ({
-      categories: getUniqueOptions(players.map((p) => p.category)),
-      roles: getUniqueOptions(players.map(getPlayerRole)),
-      batting: getUniqueOptions(players.map(getBattingStyle)),
-      bowling: getUniqueOptions(players.map(getBowlingStyle)),
-    }),
-    [players],
+    [players, activeCategory],
   );
+
+  const availableRoles = useMemo(() => {
+    const roleOrder = [
+      "BATSMAN",
+      "BOWLER",
+      "ALL-ROUNDER",
+      "WICKETKEEPER",
+      "OTHER",
+    ];
+    const found = new Set(categoryPlayers.map(roleGroup));
+    return roleOrder.filter((role) => found.has(role));
+  }, [categoryPlayers]);
 
   const filteredPlayers = useMemo(() => {
     const query = search.trim().toLowerCase();
-
-    return players.filter((player) => {
-      const name = String(player.fullName || "").toLowerCase();
-      const category = String(player.category || "").toUpperCase();
-      const role = String(getPlayerRole(player)).toLowerCase();
-      const batting = String(getBattingStyle(player)).toLowerCase();
-      const bowling = String(getBowlingStyle(player)).toLowerCase();
-
-      const matchesSearch =
-        !query ||
-        [
-          name,
-          category,
-          role,
-          batting,
-          bowling,
-          String(player.city || ""),
-          String(player.phone || ""),
-        ].some((value) => value.toLowerCase().includes(query));
-
-      const matchesCategory =
-        categoryFilter === "ALL" || category === categoryFilter;
-
+    return categoryPlayers.filter((player) => {
       const matchesRole =
-        roleFilter === "ALL" || role === roleFilter.toLowerCase();
-
-      const matchesBatting =
-        battingFilter === "ALL" || batting === battingFilter.toLowerCase();
-
-      const matchesBowling =
-        bowlingFilter === "ALL" || bowling === bowlingFilter.toLowerCase();
-
-      return (
-        matchesSearch &&
-        matchesCategory &&
-        matchesRole &&
-        matchesBatting &&
-        matchesBowling
-      );
+        roleFilter === "ALL" || roleGroup(player) === roleFilter;
+      const searchable = [
+        player.fullName,
+        roleLabel(player),
+        player.battingStyle || player.batting,
+        player.bowlingStyle || player.bowling,
+        player.city,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return matchesRole && (!query || searchable.includes(query));
     });
-  }, [
-    players,
-    search,
-    categoryFilter,
-    roleFilter,
-    battingFilter,
-    bowlingFilter,
-  ]);
+  }, [categoryPlayers, search, roleFilter]);
 
-  const selectedTotal = selectedPlayers.reduce(
-    (total, playerId) => total + Number(bidAmounts[playerId] || 0),
-    0,
-  );
+  useEffect(() => {
+    setVisiblePlayerCount(6);
+  }, [activeCategory, roleFilter, search]);
+
+  const selectedPlayerObjects = selectedPlayers
+    .map((playerId) => players.find((player) => idOf(player) === playerId))
+    .filter(Boolean);
+  const activePlayer =
+    players.find((player) => idOf(player) === activePlayerId) ||
+    selectedPlayerObjects[0] ||
+    null;
   const remainingPurse = Number(selectedTeam?.purseRemaining || 0);
-  const squadLimit = 13;
   const currentSquadCount = Array.isArray(selectedTeam?.squad)
     ? selectedTeam.squad.length
     : 0;
-  const remainingSlots = Math.max(0, squadLimit - currentSquadCount);
+  const remainingSlots = Math.max(0, 13 - currentSquadCount);
+  const awardedPlayerIds = new Set(awards.map((award) => idOf(award.player)));
+  const categoryQuotas = {
+    ...DEFAULT_CATEGORY_QUOTAS,
+    ...(direct.categoryQuotas || {}),
+  };
 
-  const bidsByPlayer = useMemo(() => {
-    const grouped = {};
-    submissions.forEach((submission) => {
-      (submission.bids || []).forEach((bid) => {
-        const playerId = idOf(bid.player);
-        if (!playerId) return;
-        if (!grouped[playerId]) {
-          grouped[playerId] = { player: bid.player, bids: [] };
-        }
-        grouped[playerId].bids.push({
-          team: submission.team,
-          amount: Number(bid.amount),
-        });
-      });
-    });
-    return grouped;
-  }, [submissions]);
+  const getPlayerCategory = (player) =>
+    String(player?.category || "").toUpperCase();
 
-  const awardedPlayerIds = useMemo(
-    () => new Set(awards.map((award) => idOf(award.player))),
-    [awards],
-  );
+  const getCategoryStats = (category) => {
+    const available = players.filter(
+      (player) =>
+        getPlayerCategory(player) === category &&
+        !awardedPlayerIds.has(idOf(player)),
+    ).length;
 
+    const selected = selectedPlayers.filter((playerId) => {
+      const player = players.find((item) => idOf(item) === playerId);
+      return getPlayerCategory(player) === category;
+    }).length;
+
+    const won = (selectedTeam?.squad || []).filter((item) => {
+      const player = players.find((player) => idOf(player) === idOf(item));
+      return getPlayerCategory(player) === category;
+    }).length;
+
+    const required = Number(categoryQuotas[category] || 0);
+
+    return {
+      available,
+      selected,
+      won,
+      required,
+      remaining: Math.max(0, required - won),
+      missingPreferences: Math.max(0, required - won - selected),
+    };
+  };
   const runAction = async (action, successMessage) => {
     const toastId = toast.loading("Please wait...");
-
+    setBusy(true);
     try {
-      setBusy(true);
-
       const result = await action();
-
       await onRefresh?.();
-
       toast.success(successMessage, { id: toastId });
-
-      return result;
+      return result ?? true;
     } catch (error) {
-      const errorMessage =
+      toast.error(
         error.response?.data?.message ||
-        error.message ||
-        "Unable to complete this action.";
-
-      toast.error(errorMessage, { id: toastId });
-
+          error.message ||
+          "Unable to complete this action.",
+        { id: toastId },
+      );
       return null;
     } finally {
       setBusy(false);
     }
   };
 
-  const updateBid = (playerId, value) => {
-    setBidAmounts((current) => ({ ...current, [playerId]: value }));
-  };
-
   const togglePlayer = (playerId) => {
     setSelectedPlayers((current) => {
       if (current.includes(playerId)) {
-        return current.filter((id) => id !== playerId);
+        const next = current.filter((id) => id !== playerId);
+        if (activePlayerId === playerId) setActivePlayerId(next[0] || "");
+        return next;
       }
-
-      if (current.length >= remainingSlots) {
-        toast.error(
-          `Your team can select up to ${remainingSlots} players in this auction.`,
-        );
-        return current;
-      }
-
+      setActivePlayerId(playerId);
       return [...current, playerId];
     });
   };
 
-  const submitBids = async () => {
-    if (!selectedTeam) {
-      toast.error("Select your approved team first.");
-      return;
-    }
+  const movePreference = (playerId, direction) => {
+    setSelectedPlayers((current) => {
+      const index = current.indexOf(playerId);
+      const nextIndex = index + direction;
+      if (index < 0 || nextIndex < 0 || nextIndex >= current.length)
+        return current;
+      const next = [...current];
+      [next[index], next[nextIndex]] = [next[nextIndex], next[index]];
+      return next;
+    });
+  };
 
-    if (!selectedPlayers.length) {
-      toast.error("Select at least one player.");
-      return;
-    }
+  const updateBid = (playerId, value) => {
+    setBidAmounts((current) => ({ ...current, [playerId]: value }));
+  };
 
-    if (selectedPlayers.length > remainingSlots) {
-      toast.error(
-        `Your team has only ${remainingSlots} squad slots remaining.`,
+  const submitPreferences = async () => {
+    if (!selectedTeam) return toast.error("Select your approved team first.");
+    if (!selectedPlayers.length)
+      return toast.error("Choose at least one player.");
+
+    // These are alternative preferences, not players already added to the squad.
+    // Existing roster constraints can still be checked before submission.
+    const squadIds = Array.isArray(selectedTeam?.squad)
+      ? selectedTeam.squad.map((item) => idOf(item))
+      : [];
+    if (squadIds.length >= 13) {
+      return toast.error(
+        "Your squad already has 13 players. No more preferences can be submitted.",
       );
-      return;
+    }
+    if (new Set(selectedPlayers).size !== selectedPlayers.length) {
+      return toast.error(
+        "A player can only appear once in your preference list.",
+      );
+    }
+    if (selectedPlayers.some((playerId) => awardedPlayerIds.has(playerId))) {
+      return toast.error(
+        "Your preference list contains a player who has already been awarded.",
+      );
     }
 
-    // The service/backend expects each bid to identify its player.
-    const bids = selectedPlayers.map((playerId) => ({
+    const existingIconic = squadIds.some((squadId) => {
+      const rosterPlayer = players.find((player) => idOf(player) === squadId);
+      return String(rosterPlayer?.category || "").toUpperCase() === "ICONIC";
+    });
+    if (
+      existingIconic &&
+      selectedPlayers.some((playerId) => {
+        const player = players.find((item) => idOf(item) === playerId);
+        return String(player?.category || "").toUpperCase() === "ICONIC";
+      })
+    ) {
+      return toast.error(
+        "Your team already has an ICONIC player. The one-ICONIC-per-team rule prevents another ICONIC selection.",
+      );
+    }
+
+    const bids = selectedPlayers.map((playerId, index) => ({
       player: playerId,
       amount: Number(bidAmounts[playerId]),
+      priority: index + 1,
     }));
 
-    const invalidBid = selectedPlayers.some((playerId) => {
-      const player = players.find((item) => idOf(item) === playerId);
+    const invalid = bids.some((bid) => {
+      const player = players.find((item) => idOf(item) === bid.player);
       if (!player) return true;
-
       const { min, max } = getLimits(player, direct);
-      const amount = Number(bidAmounts[playerId]);
-
-      return !Number.isInteger(amount) || amount < min || amount > max;
-    });
-
-    if (invalidBid) {
-      toast.error(
-        "Every bid must be a whole number within that player's minimum and maximum limits.",
+      return (
+        !Number.isInteger(bid.amount) ||
+        bid.amount < min ||
+        bid.amount > max ||
+        bid.amount > remainingPurse
       );
-      return;
+    });
+    if (invalid) {
+      return toast.error(
+        "Check every bid: it must be a whole amount within the player's bid range and your remaining purse.",
+      );
     }
 
-    console.log(
-      "selectedTotal > remainingPurse",
-      selectedTotal > remainingPurse,
+    const confirmed = window.confirm(
+      `Submit ${bids.length} ranked player preferences? Your list will be locked after submission. These are alternative choices, not cumulative bids.`,
     );
-
-    if (selectedTotal > remainingPurse) {
-      toast.error("Your total bid exposure exceeds your remaining purse.");
-      return;
-    }
-
-    if (
-      !window.confirm(
-        `Submit ${bids.length} bids totaling ${money(selectedTotal)}? Bids will be locked after submission.`,
-      )
-    ) {
-      return;
-    }
+    if (!confirmed) return;
 
     const result = await runAction(
-      () =>
-        directAuctionService.submitBids(auctionId, idOf(selectedTeam), bids),
-      "Your sealed bids have been submitted and locked.",
+      () => directAuctionService.submitBids(auctionId, teamId, bids),
+      "Your ranked preferences have been submitted and locked.",
     );
-
-    // Only clear the local draft after the server confirms success.
     if (result) {
-      if (draftStorageKey && typeof window !== "undefined") {
-        window.localStorage.removeItem(draftStorageKey);
-      }
-
+      window.localStorage.removeItem(draftStorageKey);
       setSelectedPlayers([]);
       setBidAmounts({});
+      setActivePlayerId("");
     }
   };
 
-  const renderStatus = (value) => String(value || "DRAFT").replaceAll("_", " ");
+  const closeAndAllocate = async () => {
+    if (
+      !window.confirm(
+        "Close submissions and run the one-time automatic allocation? No further bidding round will be opened.",
+      )
+    )
+      return;
+    await runAction(
+      () => directAuctionService.closeSubmissions(auctionId),
+      "Submissions closed and allocation processed.",
+    );
+  };
 
-  console.log("remainingPurse > money(remainingPurse)");
+  const statusLabel = String(status).replaceAll("_", " ");
+  const isEditable = canSubmit && Boolean(selectedTeam);
+
   return (
     <div
-      className={`mx-auto w-full max-w-screen-2xl space-y-4 py-4 text-white sm:space-y-5 sm:px-5 sm:py-6 lg:px-8 lg:py-8 ${canSubmit ? "pb-40 sm:pb-32 lg:pb-32" : ""}`}
+      className={`mx-auto w-full max-w-screen-2xl space-y-3 py-2 text-white sm:space-y-5 sm:py-4 sm:px-4 lg:px-6 ${canSubmit ? "pb-28 sm:pb-4" : ""}`}
     >
-      <section className="rounded-2xl border border-lime/20 bg-panel p-4 sm:p-5 lg:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+      {/* Header */}
+      {/* <section className="rounded-xl border border-lime/20 bg-panel p-3 sm:rounded-2xl sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <p className="text-xs font-bold uppercase tracking-widest text-lime">
-              Sealed-bid player selection
+              Smart player allocation
             </p>
-            <h2 className="mt-1 text-2xl font-black">{renderStatus(status)}</h2>
+            <h2 className="mt-1 text-xl font-black sm:text-2xl">
+              {statusLabel}
+            </h2>
           </div>
-          <span className="rounded-full bg-lime/10 px-3 py-2 text-xs font-bold text-lime">
-            Round {direct.currentRound || 1}
+          <span
+            className={`rounded-full px-3 py-2 text-xs font-bold ${status === "SUBMISSION_OPEN" ? "bg-emerald-500/10 text-emerald-300" : "bg-white/10 text-white/70"}`}
+          >
+            {status === "SUBMISSION_OPEN" ? "Preferences open" : statusLabel}
           </span>
         </div>
-        <p className="mt-2 text-sm text-white/50">
-          Teams submit private sealed bids. When submissions close, the highest
-          unique bid automatically wins. Equal highest bids are sent to a
-          tie-break round.
+        <p className="mt-2 max-w-3xl text-xs leading-relaxed text-white/55 sm:text-sm">
+          Choose players, enter your maximum bid for each, and arrange them by
+          preference. Preference 1 is considered first. Your bids are sealed and
+          are not added together.
         </p>
-      </section>
+      </section> */}
+
+      {/* Organizer controls */}
       {canOperate && (
-        <section className="rounded-2xl border border-white/10 bg-panel p-4 sm:p-5 lg:p-6">
-          <h3 className="text-lg font-black">Organizer controls</h3>
-
-          <p className="mt-3 text-sm text-white/60">
-            Auction scheduled at:{" "}
-            <strong className="text-lime">
-              {scheduledAt ? scheduledAt.toLocaleString() : "Not scheduled"}
-            </strong>
-          </p>
-
-          <p className="mt-2 text-sm text-white/50">
-            {status === "DRAFT"
-              ? "Submissions will automatically open at the scheduled auction time."
-              : status === "SUBMISSION_OPEN"
-                ? "Submissions are currently open."
-                : status === "TIE_BREAK"
-                  ? "Automatic awards are complete for unique highest bids. Tied players need a tie-break."
-                  : status === "COMPLETED"
-                    ? "Direct Selection is completed. Winning bids have been awarded automatically."
-                    : `Current status: ${renderStatus(status)}`}
-          </p>
+        <section className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-panel p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+          <div>
+            <h3 className="font-black">Organizer</h3>
+            <p className="mt-1 text-sm text-white/50">
+              {status === "SUBMISSION_OPEN"
+                ? "Teams are submitting their ranked preferences. Close submissions when ready to run allocation."
+                : status === "COMPLETED"
+                  ? "The allocation is complete. Review the final awards below."
+                  : `Current auction status: ${statusLabel}`}
+            </p>
+            {scheduledAt && (
+              <p className="mt-1 text-xs text-white/40">
+                Scheduled: {scheduledAt.toLocaleString()}
+              </p>
+            )}
+          </div>
           {status === "SUBMISSION_OPEN" && (
             <button
+              type="button"
               disabled={busy}
-              onClick={async () => {
-                if (
-                  !window.confirm(
-                    "Close all bid submissions? Unique highest bids will automatically win and team purses will be deducted.",
-                  )
-                ) {
-                  return;
-                }
-
-                const result = await runAction(
-                  () => directAuctionService.closeSubmissions(auctionId),
-                  "Submissions closed and automatic awards processed.",
-                );
-
-                if (result) {
-                  const awardedCount =
-                    result.autoAwardedCount ?? result.autoAwarded?.length ?? 0;
-
-                  const tieCount = result.tieCount ?? result.ties?.length ?? 0;
-
-                  toast.success(
-                    `${awardedCount} players awarded automatically. ${tieCount} players require tie-break.`,
-                  );
-                }
-              }}
-              className="mt-4 w-full rounded-xl bg-amber-500 px-5 py-3.5 font-black text-pitch sm:w-auto sm:py-3"
+              onClick={closeAndAllocate}
+              className="rounded-xl bg-amber-400 px-5 py-3 text-sm font-black text-pitch transition hover:brightness-110 disabled:opacity-50"
             >
-              Close submissions
+              {busy ? "PROCESSING..." : "Close Submissions & Run Allocation"}
             </button>
           )}
         </section>
       )}
+
+      {/* Team owner selection experience */}
       {isTeamOwner && (
-        <section className="rounded-2xl border border-lime/20 bg-panel p-4 sm:p-5 lg:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+        <section className="rounded-2xl border border-lime/20 bg-panel p-4 sm:p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="text-xl font-black">Available players & bids</h3>
+              <h3 className="text-xl font-black">Choose your players</h3>
               <p className="mt-1 text-sm text-white/50">
-                {selectedTeam?.name || "Select your team"}
+                {selectedTeam?.name || "Select your approved team"}
               </p>
-            </div>
-            <div className="text-right">
-              <p className="text-xs text-white/40">Remaining purse</p>
+              {/* <div className="rounded-xl bg-pitch px-4 py-2 text-right">
+              <p className="text-[11px] uppercase tracking-wide text-white/45">
+                Available purse
+              </p>
               <p className="text-xl font-black text-lime">
                 {money(remainingPurse)}
               </p>
+            </div> */}
             </div>
           </div>
 
           {!selectedTeam && (
-            <p className="mt-4 rounded-xl bg-amber-400/10 p-3 text-sm text-amber-200">
-              Please select your approved team first.
+            <p className="mb-4 rounded-xl bg-amber-400/10 p-3 text-sm text-amber-200">
+              Select your approved team to create preferences.
             </p>
           )}
-          {status === "DRAFT" && scheduledAt && scheduledAt > new Date() && (
-            <p className="mt-4 rounded-xl bg-amber-400/10 p-3 text-sm text-amber-200">
-              Bidding opens automatically at {scheduledAt.toLocaleString()}.
-              Your saved selections and bids will remain available.
-            </p>
-          )}
-          {status !== "SUBMISSION_OPEN" &&
-            status !== "DRAFT" &&
-            !mySubmission && (
-              <p className="mt-4 rounded-xl bg-amber-400/10 p-3 text-sm text-amber-200">
-                Bidding is not currently open.
+          {mySubmission ? (
+            <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 p-4">
+              <p className="font-bold text-emerald-300">
+                Your preferences are submitted and locked.
               </p>
-            )}
-          {!mySubmission ? (
-            <>
-              {/* PLAYER SEARCH AND FILTERS */}
-              <div className="mt-5 space-y-3">
-                <div className="flex flex-col gap-3 sm:flex-row">
-                  <input
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Search player, role, category, batting or bowling style..."
-                    className="w-full flex-1 rounded-xl border border-white/10 bg-pitch px-4 py-3 text-sm text-white outline-none focus:border-lime"
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearch("");
-                      setCategoryFilter("ALL");
-                      setRoleFilter("ALL");
-                      setBattingFilter("ALL");
-                      setBowlingFilter("ALL");
-                    }}
-                    className="rounded-xl border border-white/10 px-4 py-3 text-sm font-bold text-white/70 hover:bg-white/10"
-                  >
-                    Reset filters
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <select
-                    value={categoryFilter}
-                    onChange={(e) => setCategoryFilter(e.target.value)}
-                    className="rounded-xl border border-white/10 bg-pitch px-3 py-3 text-sm text-white"
-                  >
-                    <option value="ALL">All Categories</option>
-                    {filterOptions.categories.map((value) => (
-                      <option key={value} value={value.toUpperCase()}>
-                        {value}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    value={roleFilter}
-                    onChange={(e) => setRoleFilter(e.target.value)}
-                    className="rounded-xl border border-white/10 bg-pitch px-3 py-3 text-sm text-white"
-                  >
-                    <option value="ALL">All Playing Roles</option>
-                    {filterOptions.roles.map((value) => (
-                      <option key={value} value={value}>
-                        {value}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    value={battingFilter}
-                    onChange={(e) => setBattingFilter(e.target.value)}
-                    className="rounded-xl border border-white/10 bg-pitch px-3 py-3 text-sm text-white"
-                  >
-                    <option value="ALL">All Batting Styles</option>
-                    {filterOptions.batting.map((value) => (
-                      <option key={value} value={value}>
-                        {value}
-                      </option>
-                    ))}
-                  </select>
-
-                  <select
-                    value={bowlingFilter}
-                    onChange={(e) => setBowlingFilter(e.target.value)}
-                    className="rounded-xl border border-white/10 bg-pitch px-3 py-3 text-sm text-white"
-                  >
-                    <option value="ALL">All Bowling Styles</option>
-                    {filterOptions.bowling.map((value) => (
-                      <option key={value} value={value}>
-                        {value}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="flex items-center justify-between text-xs text-white/40">
-                  <span>
-                    Showing{" "}
-                    <strong className="text-lime">
-                      {filteredPlayers.length}
-                    </strong>{" "}
-                    of {players.length} players
-                  </span>
-                  <span>{selectedPlayers.length} selected</span>
-                </div>
-              </div>
-
-              <div className="mt-5 grid grid-cols-1 gap-3 sm:mt-6 sm:grid-cols-2 sm:gap-4 xl:gap-5">
-                {filteredPlayers.map((player) => {
-                  const playerId = idOf(player);
-                  const checked = selectedPlayers.includes(playerId);
-                  const canEdit =
-                    canSubmit &&
-                    Boolean(idOf(selectedTeam)) &&
-                    remainingSlots > 0;
-
-                  const limits = getLimits(player, direct);
-                  const amount = Number(bidAmounts[playerId] || 0);
-                  const valid =
-                    Number.isInteger(amount) &&
-                    amount >= limits.min &&
-                    amount <= limits.max;
-                  return (
+              <p className="mt-1 text-sm text-white/55">
+                The organizer will close submissions and run the automatic
+                allocation.
+              </p>
+              <div className="mt-3 space-y-2">
+                {[...(mySubmission.bids || [])]
+                  .sort(
+                    (a, b) =>
+                      Number(a.priority || 999) - Number(b.priority || 999),
+                  )
+                  .map((bid, index) => (
                     <div
-                      key={playerId}
-                      className="rounded-xl border border-white/10 bg-pitch p-3 sm:p-4"
+                      key={`${idOf(bid.player)}-${index}`}
+                      className="flex items-center justify-between rounded-lg bg-black/15 px-3 py-2 text-sm"
                     >
-                      <label className="flex items-center gap-3">
-                        <input
-                          type="checkbox"
-                          checked={selectedPlayers.includes(playerId)}
-                          disabled={!canEdit || busy}
-                          onChange={() => togglePlayer(playerId)}
-                          className="h-5 w-5 cursor-pointer accent-lime disabled:cursor-not-allowed"
-                        />
-                        {player.photo ? (
-                          <img
-                            src={player.photo}
-                            alt={player.fullName}
-                            className="h-12 w-12 rounded-xl object-cover"
-                          />
-                        ) : (
-                          <div className="grid h-12 w-12 place-items-center rounded-xl bg-white/10">
-                            🏏
-                          </div>
-                        )}
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-bold">
-                            {player.fullName}
-                          </p>
-                          <p className="mt-1 text-xs text-white/40">
-                            Bat: {getBattingStyle(player) || "N/A"}
-                            {" · "}
-                            Bowl: {getBowlingStyle(player) || "N/A"}
-                          </p>
-                        </div>
-                      </label>
-                      {checked && (
-                        <div className="mt-4">
-                          <div className="flex justify-between text-xs text-white/50">
-                            <span>Minimum: {money(limits.min)}</span>
-                            <span>Maximum: {money(limits.max)}</span>
-                          </div>
-                          <label className="mt-2 block text-xs text-white/50">
-                            Your sealed bid
-                            <input
-                              type="number"
-                              min={limits.min}
-                              max={limits.max}
-                              step="1"
-                              value={bidAmounts[playerId] || ""}
-                              disabled={!canEdit || busy}
-                              onChange={(e) =>
-                                updateBid(playerId, e.target.value)
-                              }
-                              placeholder={`Enter ${money(limits.min)} or more`}
-                              className="mt-2 w-full rounded-lg border border-white/10 bg-panel px-3 py-3.5 text-sm text-white sm:py-3 disabled:opacity-50"
-                            />
-                          </label>
-                          {amount > 0 && !valid && (
-                            <p className="mt-2 text-xs text-red-300">
-                              Bid must be between {money(limits.min)} and{" "}
-                              {money(limits.max)}.
-                            </p>
-                          )}
-                        </div>
-                      )}
+                      <span>
+                        <span className="mr-2 text-lime">
+                          #{bid.priority || index + 1}
+                        </span>
+                        {bid.player?.fullName || "Player"}
+                      </span>
+                      <strong>{money(bid.amount)}</strong>
                     </div>
-                  );
-                })}
+                  ))}
               </div>
-
-              {filteredPlayers.length === 0 && (
-                <p className="py-8 text-center text-sm text-white/40">
-                  No available players found.
-                </p>
+            </div>
+          ) : (
+            <>
+              {!canSubmit && (
+                <div className="mb-4 rounded-xl bg-white/5 p-3 text-sm text-white/55">
+                  {isScheduled && status === "DRAFT"
+                    ? `Preferences open at ${scheduledAt.toLocaleString()}.`
+                    : status === "DRAFT"
+                      ? "Preferences are not open yet."
+                      : "Preference submission is currently closed."}
+                </div>
               )}
 
-              {canSubmit && (
-                <div className="fixed inset-x-0 bottom-0 z-50 border-t border-lime/20 bg-pitch/95 shadow-[0_-8px_30px_rgba(0,0,0,0.35)] backdrop-blur-xl">
-                  <div className="mx-auto w-full max-w-screen-2xl px-3 py-3 pb-[calc(12px+env(safe-area-inset-bottom))] sm:px-5 sm:py-4 lg:px-8">
-                    <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-5">
-                      {/* Bid summary */}
-                      <div className="grid grid-cols-3 gap-2 sm:flex sm:items-center sm:gap-6 lg:gap-10">
-                        <div>
-                          <p className="text-[9px] font-semibold uppercase leading-tight tracking-wide text-white/50 sm:text-xs sm:tracking-wider">
-                            Selected players
-                          </p>
-                          <p className="mt-1 text-base font-black text-white sm:text-xl">
-                            {selectedPlayers.length}
-                          </p>
-                        </div>
+              <div className="grid min-w-0 gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(320px,0.85fr)] sm:gap-4">
+                {/* Player cards */}
+                <div className="min-w-0">
+                  {/* Auction-style selection: category -> role -> player */}
+                  <div className="rounded-2xl border border-white/10 bg-pitch p-3 sm:p-4">
+                    <div className="mb-3 flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-[10px] font-black uppercase tracking-[0.2em] text-lime">
+                          Player draft room
+                        </p>
+                        <h4 className="mt-1 text-base font-black sm:text-lg">
+                          Choose a category
+                        </h4>
+                      </div>
+                      <span className="rounded-full bg-white/5 px-3 py-1 text-[11px] text-white/55">
+                        {selectedPlayers.length} shortlisted
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+                      {categories.map((category) => {
+                        const stats = getCategoryStats(category);
+                        const active = activeCategory === category;
 
-                        <div>
-                          <p className="text-[9px] font-semibold uppercase leading-tight tracking-wide text-white/50 sm:text-xs sm:tracking-wider">
-                            Bid exposure
-                          </p>
-                          <p className="mt-1 text-base font-black text-lime sm:text-xl">
-                            {money(selectedTotal)}
-                          </p>
-                        </div>
-
-                        <div>
-                          <p className="text-[9px] font-semibold uppercase leading-tight tracking-wide text-white/50 sm:text-xs sm:tracking-wider">
-                            Purse after bids
-                          </p>
-                          <p
-                            className={`mt-1 text-base font-black sm:text-xl ${
-                              remainingPurse - selectedTotal < 0
-                                ? "text-red-400"
-                                : "text-white"
+                        return (
+                          <button
+                            key={category}
+                            type="button"
+                            onClick={() => {
+                              setCategoryFilter(category);
+                              setRoleFilter("ALL");
+                              setActivePlayerId("");
+                              setSearch("");
+                              setPlayerModal(null);
+                            }}
+                            className={`rounded-xl border p-3 text-left transition ${
+                              active
+                                ? "border-lime bg-lime text-pitch"
+                                : "border-white/10 bg-white/[0.03] text-white"
                             }`}
                           >
-                            {money(remainingPurse - selectedTotal)}
-                          </p>
-                        </div>
+                            <span className="block text-sm font-black">
+                              {category}
+                            </span>
+
+                            <span className="mt-2 block text-[10px] opacity-70">
+                              Available: {stats.available}
+                            </span>
+
+                            <span className="mt-1 block text-[10px] font-bold">
+                              Required: {stats.remaining}
+                            </span>
+
+                            <span className="mt-1 block text-[10px] font-bold">
+                              Selected: {stats.selected}
+                            </span>
+
+                            <span className="mt-2 block text-[10px] font-black">
+                              Won: {stats.won}/{stats.required}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-5 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[10px] font-bold uppercase tracking-widest text-white/35">
+                          Step 2
+                        </p>
+                        <h4 className="mt-1 text-sm font-black">
+                          Choose playing role
+                        </h4>
                       </div>
+                      {/* <span className="text-xs text-white/40">
+                        {categoryPlayers.length} in {activeCategory}
+                      </span> */}
+                    </div>
+                    <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+                      {["ALL", ...availableRoles].map((role) => {
+                        const count =
+                          role === "ALL"
+                            ? categoryPlayers.length
+                            : categoryPlayers.filter(
+                                (player) => roleGroup(player) === role,
+                              ).length;
+                        const active = roleFilter === role;
+                        return (
+                          <button
+                            key={role}
+                            type="button"
+                            onClick={() => {
+                              setRoleFilter(role);
+                              setActivePlayerId("");
+                            }}
+                            className={`shrink-0 rounded-full border px-3 py-2 text-xs font-bold transition ${active ? "border-lime bg-lime text-pitch" : "border-white/10 bg-white/[0.03] text-white/60"}`}
+                          >
+                            {role === "ALL" ? "All roles" : role}{" "}
+                            <span className="ml-1 opacity-60">{count}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                      {/* Submit action */}
-                      <button
-                        disabled={
-                          busy ||
-                          !selectedTeam ||
-                          !selectedPlayers.length ||
-                          selectedTotal > remainingPurse ||
-                          selectedPlayers.some((id) => {
-                            const player = players.find(
-                              (item) => idOf(item) === id,
-                            );
-
-                            if (!player) return true;
-
-                            const limits = getLimits(player, direct);
-                            const amount = Number(bidAmounts[id]);
-
-                            return (
-                              !Number.isInteger(amount) ||
-                              amount < limits.min ||
-                              amount > limits.max
-                            );
-                          })
-                        }
-                        onClick={submitBids}
-                        className="w-full rounded-xl bg-lime px-4 py-3.5 text-sm font-black text-pitch transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto sm:min-w-64 sm:px-6"
-                      >
-                        {busy
-                          ? "SUBMITTING..."
-                          : `SUBMIT ${selectedPlayers.length} SEALED BIDS`}
-                      </button>
+                    <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+                      <input
+                        value={search}
+                        onChange={(event) => setSearch(event.target.value)}
+                        placeholder={`Search ${activeCategory} ${roleFilter === "ALL" ? "players" : roleFilter.toLowerCase() + "s"}...`}
+                        className="min-w-0 flex-1 rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm outline-none focus:border-lime"
+                      />
+                      {/* <div className="rounded-xl bg-white/[0.04] px-3 py-3 text-xs text-white/55">
+                        {filteredPlayers.length} players found
+                      </div> */}
                     </div>
                   </div>
+
+                  <div className="mt-3 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-widest text-white/35">
+                        Step 3
+                      </p>
+                      <h4 className="mt-1 font-black">Available players</h4>
+                    </div>
+                    <span className="text-xs text-white/40">
+                      Showing{" "}
+                      {Math.min(visiblePlayerCount, filteredPlayers.length)} of{" "}
+                      {filteredPlayers.length}
+                    </span>
+                  </div>
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3 sm:gap-3">
+                    {filteredPlayers
+                      .slice(0, visiblePlayerCount)
+                      .map((player) => {
+                        const playerId = idOf(player);
+                        const preferenceIndex =
+                          selectedPlayers.indexOf(playerId);
+                        const isSelected = preferenceIndex >= 0;
+                        const isAwarded = awardedPlayerIds.has(playerId);
+                        const isActive = activePlayerId === playerId;
+
+                        return (
+                          <div
+                            key={playerId}
+                            className={`overflow-hidden rounded-xl border transition ${
+                              isActive
+                                ? "border-lime bg-lime/10"
+                                : isSelected
+                                  ? "border-lime/50 bg-lime/[0.04]"
+                                  : "border-white/10 bg-pitch"
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              disabled={busy || isAwarded}
+                              onClick={() => {
+                                setActivePlayerId(playerId);
+                                setPlayerModal(null);
+                              }}
+                              className="flex w-full min-w-0 items-center gap-3 p-2.5 text-left"
+                            >
+                              <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-white/5">
+                                {player.photo ? (
+                                  <img
+                                    src={player.photo}
+                                    alt={player.fullName || "Player"}
+                                    className="h-full w-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="grid h-full w-full place-items-center text-2xl">
+                                    {roleIcon(player)}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-bold">
+                                  {player.fullName || "Unnamed player"}
+                                </p>
+                                <p className="mt-1 truncate text-[11px] text-white/45">
+                                  {roleLabel(player)} · {player.category}
+                                </p>
+                                <p className="mt-1 text-[10px] font-bold text-lime">
+                                  {isAwarded
+                                    ? "Already allocated"
+                                    : isSelected
+                                      ? `SHORTLISTED · #${preferenceIndex + 1}`
+                                      : "TAP TO SELECT"}
+                                </p>
+                              </div>
+
+                              {isSelected && (
+                                <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-lime text-xs font-black text-pitch">
+                                  {preferenceIndex + 1}
+                                </span>
+                              )}
+                            </button>
+
+                            {/* Mobile player actions */}
+                            {isActive && !isAwarded && (
+                              <div className="flex gap-2 border-t border-white/10 p-2 sm:hidden">
+                                <button
+                                  type="button"
+                                  onClick={() => setPlayerModal("details")}
+                                  className="flex-1 rounded-lg border border-white/10 bg-white/5 py-2.5 text-xs font-bold"
+                                >
+                                  <span className="mr-1">👁</span> View Details
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={!isEditable || busy}
+                                  onClick={() => setPlayerModal("bid")}
+                                  className="flex-1 rounded-lg bg-lime py-2.5 text-xs font-black text-pitch disabled:opacity-40"
+                                >
+                                  <span className="mr-1">🏏</span>
+                                  {isSelected ? "Edit Bid" : "Bid"}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                  </div>
+                  {filteredPlayers.length > visiblePlayerCount && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVisiblePlayerCount((count) => count + 6)
+                      }
+                      className="mt-3 w-full rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-xs font-bold text-white/65 hover:border-lime/40"
+                    >
+                      Load 6 more players
+                    </button>
+                  )}
+                  {!filteredPlayers.length && (
+                    <p className="py-10 text-center text-sm text-white/40">
+                      No players found in this category and role. Try another
+                      role or clear your search.
+                    </p>
+                  )}
+                </div>
+
+                {/* Selected player detail / ranked list */}
+                <aside className="hidden min-w-0 space-y-3 sm:block">
+                  <div className="rounded-xl border border-white/10 bg-pitch p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="font-black">Player details</h4>
+                      {activePlayer &&
+                        selectedPlayers.includes(idOf(activePlayer)) && (
+                          <span className="rounded-full bg-lime/10 px-2.5 py-1 text-xs font-bold text-lime">
+                            Preference #
+                            {selectedPlayers.indexOf(idOf(activePlayer)) + 1}
+                          </span>
+                        )}
+                    </div>
+                    {activePlayer ? (
+                      <>
+                        <div className="mt-3 flex items-center gap-3">
+                          {activePlayer.photo ? (
+                            <img
+                              src={activePlayer.photo}
+                              alt={activePlayer.fullName || "Player"}
+                              className="h-16 w-16 rounded-xl object-cover"
+                            />
+                          ) : (
+                            <div className="grid h-16 w-16 place-items-center rounded-xl bg-white/10 text-2xl">
+                              {roleIcon(activePlayer)}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="truncate text-lg font-black">
+                              {activePlayer.fullName}
+                            </p>
+                            <p className="mt-1 text-sm text-white/50">
+                              {roleLabel(activePlayer)} · Category{" "}
+                              {activePlayer.category || "N/A"}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="mt-4 grid grid-cols-2 gap-2 text-xs">
+                          <div className="rounded-lg bg-white/5 p-3">
+                            <p className="text-white/40">Batting</p>
+                            <p className="mt-1 font-semibold">
+                              {activePlayer.battingStyle ||
+                                activePlayer.batting ||
+                                "N/A"}
+                            </p>
+                          </div>
+                          <div className="rounded-lg bg-white/5 p-3">
+                            <p className="text-white/40">Bowling</p>
+                            <p className="mt-1 font-semibold">
+                              {activePlayer.bowlingStyle ||
+                                activePlayer.bowling ||
+                                "N/A"}
+                            </p>
+                          </div>
+                        </div>
+                        {(() => {
+                          const playerId = idOf(activePlayer);
+                          const selected = selectedPlayers.includes(playerId);
+                          const limits = getLimits(activePlayer, direct);
+                          return (
+                            <>
+                              <div className="mt-4 rounded-lg border border-white/10 p-3">
+                                <div className="flex justify-between text-xs text-white/45">
+                                  <span>Minimum bid</span>
+                                  <span>Maximum bid</span>
+                                </div>
+                                <div className="mt-1 flex justify-between font-bold">
+                                  <span>{money(limits.min)}</span>
+                                  <span className="text-lime">
+                                    {money(limits.max)}
+                                  </span>
+                                </div>
+                                {selected && (
+                                  <label className="mt-4 block text-sm font-semibold">
+                                    Your sealed bid
+                                    <input
+                                      type="number"
+                                      min={limits.min}
+                                      max={limits.max}
+                                      step="1"
+                                      value={bidAmounts[playerId] || ""}
+                                      disabled={!isEditable || busy}
+                                      onChange={(event) =>
+                                        updateBid(playerId, event.target.value)
+                                      }
+                                      placeholder={`${limits.min} - ${limits.max}`}
+                                      className="mt-2 w-full rounded-lg border border-white/10 bg-panel px-3 py-3 text-base outline-none focus:border-lime disabled:opacity-50"
+                                    />
+                                    <span className="mt-1 block text-xs font-normal text-white/40">
+                                      Enter a whole amount between{" "}
+                                      {money(limits.min)} and{" "}
+                                      {money(limits.max)}.
+                                    </span>
+                                  </label>
+                                )}
+                              </div>
+                              <div className="mt-3 flex gap-2">
+                                <button
+                                  type="button"
+                                  disabled={
+                                    !isEditable ||
+                                    busy ||
+                                    awardedPlayerIds.has(playerId)
+                                  }
+                                  onClick={() => togglePlayer(playerId)}
+                                  className={`flex-1 rounded-lg px-3 py-3 text-sm font-black disabled:opacity-40 ${selected ? "border border-red-400/30 bg-red-400/10 text-red-200" : "bg-lime text-pitch"}`}
+                                >
+                                  {selected
+                                    ? "Remove from list"
+                                    : "＋ Add to preferences"}
+                                </button>
+                              </div>
+                            </>
+                          );
+                        })()}
+                      </>
+                    ) : (
+                      <p className="py-8 text-center text-sm text-white/40">
+                        Select a player card to view details and add them to
+                        your preference list.
+                      </p>
+                    )}
+                  </div>
+                  <div className="rounded-xl border border-white/10 bg-pitch p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="font-black">Your ranked preferences</h4>
+                      <span className="text-xs text-white/45">
+                        {selectedPlayers.length} players
+                      </span>
+                    </div>
+                    {selectedPlayerObjects.length ? (
+                      <div className="mt-3 max-h-64 space-y-2 overflow-y-auto overscroll-contain pr-1">
+                        {selectedPlayerObjects.map((player, index) => {
+                          const playerId = idOf(player);
+                          return (
+                            <div
+                              key={playerId}
+                              className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/[0.03] p-2"
+                            >
+                              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-lime/10 text-sm font-black text-lime">
+                                {index + 1}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setActivePlayerId(playerId)}
+                                className="min-w-0 flex-1 text-left"
+                              >
+                                <p className="truncate text-sm font-bold">
+                                  {player.fullName}
+                                </p>
+                                <p className="text-xs text-white/40">
+                                  {money(bidAmounts[playerId])} ·{" "}
+                                  {player.category || "N/A"}
+                                </p>
+                              </button>
+                              <div className="flex shrink-0 gap-1">
+                                <button
+                                  type="button"
+                                  title="Move up"
+                                  aria-label="Move up"
+                                  disabled={!isEditable || busy || index === 0}
+                                  onClick={() => movePreference(playerId, -1)}
+                                  className="rounded-md bg-white/10 px-2 py-1.5 text-xs disabled:opacity-25"
+                                >
+                                  ↑
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Move down"
+                                  aria-label="Move down"
+                                  disabled={
+                                    !isEditable ||
+                                    busy ||
+                                    index === selectedPlayers.length - 1
+                                  }
+                                  onClick={() => movePreference(playerId, 1)}
+                                  className="rounded-md bg-white/10 px-2 py-1.5 text-xs disabled:opacity-25"
+                                >
+                                  ↓
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <p className="py-5 text-center text-sm text-white/40">
+                        No players selected yet. Add players from the cards.
+                      </p>
+                    )}
+                    <p className="mt-3 rounded-lg bg-lime/5 p-3 text-xs leading-relaxed text-white/55">
+                      Preference 1 is checked first, then Preference 2, and so
+                      on. These are ranked alternatives, not a guaranteed squad
+                      or cumulative spend. The allocation engine must enforce
+                      category quotas, maximum one ICONIC player per team,
+                      purse, squad size and one award per player.
+                    </p>
+                  </div>
+                </aside>
+              </div>
+
+              {canSubmit && (
+                <div className="fixed inset-x-0 bottom-0 z-40 flex flex-col gap-2 border-t border-lime/20 bg-panel/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl backdrop-blur sm:static sm:mt-5 sm:flex-row sm:items-center sm:justify-between sm:rounded-xl sm:border sm:bg-pitch sm:p-4 sm:shadow-none sm:backdrop-blur-none">
+                  <div className="flex items-center justify-between gap-3 sm:block">
+                    <p className="text-sm font-bold">Ready to submit?</p>
+                    <p className="mt-1 text-[11px] text-white/45">
+                      {selectedPlayers.length} selected · Available purse:{" "}
+                      {money(remainingPurse)}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={
+                      busy ||
+                      !selectedTeam ||
+                      !selectedPlayers.length ||
+                      selectedPlayers.some((playerId) => {
+                        const player = players.find(
+                          (item) => idOf(item) === playerId,
+                        );
+                        if (!player) return true;
+                        const { min, max } = getLimits(player, direct);
+                        const amount = Number(bidAmounts[playerId]);
+                        return (
+                          !Number.isInteger(amount) ||
+                          amount < min ||
+                          amount > max ||
+                          amount > remainingPurse
+                        );
+                      })
+                    }
+                    onClick={submitPreferences}
+                    className="w-full rounded-xl bg-lime px-5 py-3.5 text-sm font-black text-pitch transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto sm:px-6"
+                  >
+                    {busy ? "SUBMITTING..." : "Submit Ranked Preferences"}
+                  </button>
                 </div>
               )}
             </>
-          ) : (
-            <p className="mt-4 rounded-xl bg-emerald-500/10 p-3 text-sm text-emerald-300">
-              Your bids have been submitted and locked.
-            </p>
           )}
         </section>
       )}
+
+      {/* Operator-only sealed submissions */}
       {canOperate && (
-        <section className="rounded-2xl border border-white/10 bg-panel p-4 sm:p-5 lg:p-6">
-          <h3 className="text-xl font-black">Submitted team bids</h3>
-          {status === "SUBMISSION_OPEN" && (
-            <p className="mt-1 text-xs text-amber-200">
-              Bids are hidden from team owners and are visible here only to
-              auction operators.
-            </p>
-          )}
-          <div className="mt-4 space-y-3 sm:mt-5 sm:space-y-4">
-            {submissions.map((submission, index) => (
-              <div
-                key={idOf(submission.team) || index}
-                className="rounded-xl bg-pitch p-4"
-              >
-                <div className="flex justify-between gap-3">
-                  <strong>{submission.team?.name || "Team"}</strong>
-                  <span className="text-xs text-white/40">
-                    {submission.submittedAt
-                      ? new Date(submission.submittedAt).toLocaleString()
-                      : ""}
-                  </span>
-                </div>
-                <div className="mt-3 space-y-2">
-                  {(submission.bids || []).map((bid, bidIndex) => (
-                    <div
-                      key={`${idOf(bid.player)}-${bidIndex}`}
-                      className="flex justify-between gap-3 text-sm"
-                    >
-                      <span className="text-white/60">
-                        {bid.player?.fullName || "Player"}
-                      </span>
-                      <strong className="text-lime">{money(bid.amount)}</strong>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-            {!submissions.length && (
-              <p className="py-6 text-center text-sm text-white/40">
-                No team submissions yet.
-              </p>
-            )}
+        <section className="rounded-2xl border border-white/10 bg-panel p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-lg font-black">Team submissions</h3>
+            <span className="text-xs text-white/45">
+              {submissions.length} teams submitted
+            </span>
           </div>
-        </section>
-      )}
-      {/* {canOperate && status === "REVIEW" && (
-        <section className="rounded-2xl border border-lime/20 bg-panel p-4 sm:p-5 lg:p-6">
-          <h3 className="text-xl font-black">Manual winner approval</h3>
-          <p className="mt-1 text-sm text-white/50">
-            Select the winning team from teams that submitted a bid for each
-            player.
+          <p className="mt-1 text-xs text-white/45">
+            Only organizers can see sealed bid amounts before allocation.
           </p>
-          <div className="mt-5 space-y-4 sm:mt-6 sm:space-y-5">
-            {Object.entries(bidsByPlayer).map(([playerId, data]) => {
-              if (awardedPlayerIds.has(playerId)) return null;
-              return (
-                <div key={playerId} className="rounded-xl bg-pitch p-4">
-                  <h4 className="font-bold">
-                    {data.player?.fullName || "Player"}
-                  </h4>
-                  <div className="mt-3 space-y-2">
-                    {data.bids.map((bid, index) => (
-                      <div
-                        key={`${idOf(bid.team)}-${index}`}
-                        className="flex justify-between rounded-lg border border-white/10 p-3 text-sm"
-                      >
-<span>{getTeamName(bid.team)}</span>
-                        <strong className="text-lime">
-                          {money(bid.amount)}
-                        </strong>
-                      </div>
-                    ))}
-                  </div>
-                  <label className="mt-4 block text-sm text-white/50">
-                    Winning team
-                    <select
-                      value={winnerSelections[playerId] || ""}
-                      onChange={(e) =>
-                        setWinnerSelections((current) => ({
-                          ...current,
-                          [playerId]: e.target.value,
-                        }))
-                      }
-                      className="mt-2 w-full rounded-lg bg-panel px-3 py-3.5 text-sm text-white sm:py-3"
-                    >
-                      <option value="">Choose winning team</option>
-                      {data.bids.map((bid, index) => (
-                        <option
-                          key={`${idOf(bid.team)}-${index}`}
-                          value={idOf(bid.team)}
-                        >
-                          {bid.team?.name} — {money(bid.amount)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="mt-3 block text-sm text-white/50">
-                    Organizer remarks (optional)
-                    <textarea
-                      rows={2}
-                      value={awardRemarks[playerId] || ""}
-                      onChange={(e) =>
-                        setAwardRemarks((current) => ({
-                          ...current,
-                          [playerId]: e.target.value,
-                        }))
-                      }
-                      className="mt-2 w-full rounded-lg bg-panel px-3 py-3.5 text-sm text-white sm:py-3"
-                    />
-                  </label>
-                  <button
-                    disabled={busy || !winnerSelections[playerId]}
-                    onClick={() => {
-                      const teamId = winnerSelections[playerId];
-                      const chosen = data.bids.find(
-                        (bid) => idOf(bid.team) === teamId,
-                      );
-                      if (!chosen) {
-                        toast.error("Choose a valid bidding team.");
-                        return;
-                      }
-                      if (
-                        !window.confirm(
-                          `Award ${data.player?.fullName} to ${chosen.team?.name} for ${money(chosen.amount)}?`,
-                        )
-                      )
-                        return;
-                      runAction(
-                        () =>
-                          directAuctionService.awardPlayer(
-                            auctionId,
-                            playerId,
-                            teamId,
-                            awardRemarks[playerId] || "",
-                          ),
-                        "Player awarded successfully.",
-                      );
-                    }}
-                    className="mt-4 w-full rounded-lg bg-lime px-4 py-3.5 font-black text-pitch disabled:opacity-40 sm:py-3"
-                  >
-                    Approve and award player
-                  </button>
-                </div>
-              );
-            })}
-            {!Object.keys(bidsByPlayer).some(
-              (id) => !awardedPlayerIds.has(id),
-            ) && (
-              <p className="py-6 text-center text-sm text-white/40">
-                All submitted player bids have been decided.
-              </p>
-            )}
-          </div>
-        </section>
-      )} */}
-
-      {status === "TIE_BREAK" && (
-        <section className="rounded-2xl border border-amber-400/20 bg-panel p-4 sm:p-6">
-          <h3 className="text-xl font-black text-amber-300">
-            Tie-Break Management
-          </h3>
-
-          <p className="mt-2 text-sm text-white/50">
-            Only eligible teams can participate. Bids remain sealed until the
-            organizer closes the round.
-          </p>
-
-          <div className="mt-5 space-y-4">
-            {ties.map((tie) => {
-              const tieId = idOf(tie);
-              const player = tie.player;
-              const rounds = tie.tieBreakRounds || [];
-              const currentRound = rounds[rounds.length - 1];
-              
-              const myTeamId = idOf(selectedTeam);
-              console.log("currentRound", currentRound);
-
-              const enteredTieBid = Number(tieBidAmounts[tieId] || 0);
-
-              const insufficientPurse = enteredTieBid > remainingPurse;
-              // Support existing database records that don't yet contain tie.amount
-              const tiedAmount = Number(
-                tie.amount ??
-                  Math.max(
-                    0,
-                    ...(tie.bids || []).map((bid) => Number(bid.amount || 0)),
-                  ),
-              );
-              const maxBid = Number(
-                getLimits(tie.player || {}, direct).max || 0,
-              );
-
-              const invalidTieBid =
-                !Number.isInteger(enteredTieBid) ||
-                enteredTieBid <= tiedAmount ||
-                enteredTieBid > maxBid;
-
-              const eligible = (tie.eligibleTeams || []).some(
-                (team) => idOf(team) === myTeamId,
-              );
-
-              const myBid = currentRound?.bids?.find(
-                (bid) => idOf(bid.team) === myTeamId,
-              );
-
-              const submittedCount = currentRound?.bids?.length || 0;
-
-              return (
+          {submissions.length ? (
+            <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {submissions.map((submission, index) => (
                 <div
-                  key={tieId}
+                  key={idOf(submission.team) || index}
                   className="rounded-xl border border-white/10 bg-pitch p-4"
                 >
-                  <div className="flex flex-wrap justify-between gap-3">
-                    <div>
-                      <h4 className="text-lg font-bold">
-                        {player?.fullName || "Tied player"}
-                      </h4>
-                      <p className="mt-1 text-xs text-white/40">
-                        Category: {player?.category || "N/A"}
-                      </p>
-                    </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-bold">
+                      {submission.team?.name || "Team"}
+                    </p>
+                    <span className="text-xs text-white/40">
+                      {submission.bids?.length || 0} choices
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-white/35">
+                    {submission.submittedAt
+                      ? new Date(submission.submittedAt).toLocaleString()
+                      : "Submission time unavailable"}
+                  </p>
+                  <div className="mt-3 space-y-2">
+                    {[...(submission.bids || [])]
+                      .sort(
+                        (a, b) =>
+                          Number(a.priority || 999) - Number(b.priority || 999),
+                      )
+                      .map((bid, bidIndex) => (
+                        <div
+                          key={`${idOf(bid.player)}-${bidIndex}`}
+                          className="flex items-center justify-between gap-2 text-sm"
+                        >
+                          <span className="min-w-0 truncate text-white/65">
+                            <span className="mr-2 text-lime">
+                              #{bid.priority || bidIndex + 1}
+                            </span>
+                            {bid.player?.fullName || "Player"}
+                          </span>
+                          <strong className="shrink-0 text-lime">
+                            {money(bid.amount)}
+                          </strong>
+                        </div>
+                      ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="py-8 text-center text-sm text-white/40">
+              No team submissions yet.
+            </p>
+          )}
+        </section>
+      )}
 
-                    <span className="rounded-full bg-amber-400/10 px-3 py-1 text-xs font-bold text-amber-300">
-                      {tie.status || "PENDING"}
+      {/* Final awards */}
+      <section className="overflow-hidden rounded-2xl border border-white/10 bg-panel">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-white/10 px-4 py-4 sm:px-5">
+          <div>
+            <h3 className="text-base font-black sm:text-lg">
+              Allocation Results
+            </h3>
+            <p className="mt-0.5 text-[11px] text-white/40">
+              Players successfully allocated to teams
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-lime/20 bg-lime/10 px-3 py-2 text-center">
+            <p className="text-lg font-black leading-none text-lime">
+              {awards.length}
+            </p>
+            <p className="mt-1 text-[9px] font-bold uppercase tracking-wider text-lime/70">
+              Awards
+            </p>
+          </div>
+        </div>
+
+        {awards.length ? (
+          <div className="divide-y divide-white/5">
+            {awards.map((award, index) => (
+              <div
+                key={`${idOf(award.player)}-${index}`}
+                className="flex items-center gap-3 px-3 py-3 transition hover:bg-white/[0.02] sm:px-5"
+              >
+                {/* Player image */}
+                <div className="relative shrink-0">
+                  {award.player?.photo ? (
+                    <img
+                      src={award.player.photo}
+                      alt={award.player?.fullName || "Player"}
+                      className="h-12 w-12 rounded-xl border border-white/10 object-cover sm:h-14 sm:w-14"
+                    />
+                  ) : (
+                    <div className="grid h-12 w-12 place-items-center rounded-xl border border-white/10 bg-pitch text-xl sm:h-14 sm:w-14">
+                      🏏
+                    </div>
+                  )}
+
+                  <span className="absolute -bottom-1 -right-1 grid h-5 w-5 place-items-center rounded-full border-2 border-panel bg-emerald-500 text-[9px] font-black text-white">
+                    ✓
+                  </span>
+                </div>
+
+                {/* Player details */}
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <p className="truncate text-sm font-bold text-white sm:text-base">
+                      {award.player?.fullName || "Player"}
+                    </p>
+                    <span className="hidden shrink-0 rounded-md bg-emerald-500/10 px-2 py-0.5 text-[9px] font-black uppercase text-emerald-400 sm:inline-flex">
+                      Won
                     </span>
                   </div>
 
-                  <div className="mt-3 rounded-lg bg-white/5 p-3">
-                    <p className="text-xs text-white/40">
-                      Previous tied amount
-                    </p>
-                    <p className="text-2xl font-black text-lime">
-                      {money(tiedAmount)}
-                    </p>
-                  </div>
+                  <p className="mt-1 truncate text-[11px] text-white/45 sm:text-xs">
+                    {award.team?.name || "Winning team"}
+                  </p>
 
-                  <div className="mt-3">
-                    <p className="text-sm font-bold">Eligible teams</p>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {(tie.eligibleTeams || []).map((team) => (
-                        <span
-                          key={idOf(team)}
-                          className="rounded-lg bg-white/10 px-3 py-2 text-xs"
-                        >
-                          {team?.name || "Team"}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-
-                  {tie.status === "RESOLVED" ? (
-                    <div className="mt-4 rounded-lg bg-emerald-500/10 p-3">
-                      <p className="font-bold text-emerald-300">
-                        Winner: {tie.resolvedTeam?.name || "Team"}
-                      </p>
-                      <p className="mt-1 text-sm text-white/60">
-                        Winning bid: {money(tie.resolvedAmount)}
-                      </p>
-                    </div>
-                  ) : (
-                    <>
-                      {canOperate && (
-                        <div className="mt-4 space-y-3">
-                          {!currentRound ? (
-                            <button
-                              disabled={busy}
-                              onClick={() =>
-                                runAction(
-                                  () =>
-                                    directAuctionService.startTieBreak(
-                                      auctionId,
-                                      tieId,
-                                    ),
-                                  "Tie-break round started.",
-                                )
-                              }
-                              className="w-full rounded-lg bg-amber-400 px-4 py-3 font-bold text-pitch disabled:opacity-50"
-                            >
-                              Start Tie-Break Round
-                            </button>
-                          ) : currentRound.status === "OPEN" ? (
-                            <>
-                              <p className="text-sm text-amber-200">
-                                Round {currentRound.round}: {submittedCount}/
-                                {(tie.eligibleTeams || []).length} teams
-                                submitted
-                              </p>
-
-                              <button
-                                disabled={busy || !submittedCount}
-                                onClick={() => {
-                                  if (
-                                    !window.confirm(
-                                      "Lock submissions and close this tie-break round?",
-                                    )
-                                  )
-                                    return;
-
-                                  runAction(
-                                    () =>
-                                      directAuctionService.closeTieBreak(
-                                        auctionId,
-                                        tieId,
-                                      ),
-                                    "Tie-break submissions locked and round closed.",
-                                  );
-                                }}
-                                className="w-full rounded-lg bg-amber-400 px-4 py-3 font-bold text-pitch disabled:opacity-50"
-                              >
-                                Lock & Close Tie-Break Submissions
-                              </button>
-                            </>
-                          ) : currentRound.status === "CLOSED" ? (
-                            <button
-                              disabled={busy}
-                              onClick={() => {
-                                if (
-                                  !window.confirm(
-                                    "Resolve this round? A unique highest bid will win. If the highest bids are equal, another round will be required.",
-                                  )
-                                )
-                                  return;
-
-                                runAction(
-                                  () =>
-                                    directAuctionService.resolveTieBreak(
-                                      auctionId,
-                                      tieId,
-                                    ),
-                                  "Tie-break round resolved.",
-                                );
-                              }}
-                              className="w-full rounded-lg bg-lime px-4 py-3 font-bold text-pitch disabled:opacity-50"
-                            >
-                              Resolve Tie-Break
-                            </button>
-                          ) : currentRound.status === "RESOLVED" ? (
-                            <button
-                              disabled={busy}
-                              onClick={() =>
-                                runAction(
-                                  () =>
-                                    directAuctionService.startTieBreak(
-                                      auctionId,
-                                      tieId,
-                                    ),
-                                  "Next tie-break round started.",
-                                )
-                              }
-                              className="w-full rounded-lg bg-amber-400 px-4 py-3 font-bold text-pitch disabled:opacity-50"
-                            >
-                              Start Next Tie-Break Round
-                            </button>
-                          ) : null}
-                        </div>
-                      )}
-
-                      {isTeamOwner &&
-                        eligible &&
-                        currentRound?.status === "OPEN" && (
-                          <div className="mt-4 rounded-lg border border-lime/20 p-3">
-                            {myBid ? (
-                              <p className="font-bold text-emerald-300">
-                                Your sealed bid has been submitted.
-                              </p>
-                            ) : (
-                              <>
-                                <label className="block text-sm font-bold">
-                                  Your tie-break bid
-                                  <input
-                                    type="number"
-                                    min={tiedAmount + 1}
-                                    max={Math.min(maxBid, remainingPurse)}
-                                    step="1"
-                                    value={tieBidAmounts[tieId] || ""}
-                                    onChange={(event) =>
-                                      setTieBidAmounts((current) => ({
-                                        ...current,
-                                        [tieId]: event.target.value,
-                                      }))
-                                    }
-                                    placeholder={`Enter above ${money(tiedAmount)}`}
-                                    className="mt-2 w-full rounded-lg border border-white/10 bg-panel px-3 py-3 text-white"
-                                  />
-                                </label>
-
-                                <div className="mt-2 flex justify-between text-xs text-white/50">
-                                  <span>Minimum: {money(tiedAmount + 1)}</span>
-                                  <span>
-                                    Remaining purse: {money(remainingPurse)}
-                                  </span>
-                                </div>
-
-                                {insufficientPurse && (
-                                  <p className="text-sm text-red-400">
-                                    Insufficient funds! Available balance:{" "}
-                                    {money(remainingPurse)}.
-                                  </p>
-                                )}
-
-                                <button
-                                  disabled={
-                                    busy ||
-                                    !tieBidAmounts[tieId] ||
-                                    remainingPurse > money(remainingPurse)
-                                  }
-                                  onClick={() => {
-                                    if (insufficientPurse) {
-                                      toast.error(
-                                        `Insufficient funds! Available balance: ${money(remainingPurse)}.`,
-                                      );
-                                      return;
-                                    }
-
-                                    if (invalidTieBid) {
-                                      toast.error(
-                                        "Please enter a valid tie-break bid.",
-                                      );
-                                      return;
-                                    }
-
-                                    runAction(
-                                      () =>
-                                        directAuctionService.submitTieBreakBid(
-                                          auctionId,
-                                          tieId,
-                                          myTeamId,
-                                          enteredTieBid,
-                                        ),
-                                      "Tie-break bid submitted and locked.",
-                                    );
-                                  }}
-                                  className="mt-3 w-full rounded-lg bg-lime px-4 py-3 font-bold text-pitch disabled:opacity-40"
-                                >
-                                  Submit Sealed Bid
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        )}
-
-                      {canOperate && currentRound?.bids?.length > 0 && (
-                        <div className="mt-4">
-                          <p className="font-bold">Submitted bids</p>
-
-                          {currentRound.bids.map((bid, index) => (
-                            <div
-                              key={bid._id || index}
-                              className="mt-2 flex justify-between rounded-lg bg-white/5 p-3 text-sm"
-                            >
-                              <div className="flex items-center gap-2">
-                                {bid.team?.logo && (
-                                  <img
-                                    src={bid.team.logo}
-                                    alt={bid.team.name}
-                                    className="h-7 w-7 rounded-full object-cover"
-                                  />
-                                )}
-                                <span>{bid.team?.name || "Team"}</span>
-                              </div>
-
-                              <strong>{money(bid.amount)}</strong>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </>
-                  )}
+                  <p className="mt-1 text-[10px] font-semibold uppercase tracking-wider text-white/30">
+                    {award.player?.category || "Player"}
+                  </p>
                 </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
 
-      <section className="rounded-2xl border border-white/10 bg-panel p-4 sm:p-5 lg:p-6">
-        <h3 className="text-xl font-black">Final player awards</h3>
-        <div className="mt-4 space-y-2">
-          {awards.map((award, index) => (
-            <div
-              key={`${idOf(award.player)}-${index}`}
-              className="flex items-center justify-between gap-3 rounded-xl bg-pitch p-3"
-            >
-              <div>
-                <p className="font-bold">
-                  {award.player?.fullName || "Player"}
-                </p>
-                <p className="text-xs text-white/40">
-                  {award.team?.name || "Team"}
-                </p>
-                {award.remarks && (
-                  <p className="mt-1 text-xs text-white/40">{award.remarks}</p>
-                )}
+                {/* Winning amount */}
+                <div className="shrink-0 text-right">
+                  <p className="text-[9px] font-bold uppercase tracking-wider text-white/35">
+                    Winning bid
+                  </p>
+                  <p className="mt-1 text-sm font-black text-lime sm:text-base">
+                    {money(award.amount)}
+                  </p>
+                  <span className="mt-1 inline-flex rounded-md bg-emerald-500/10 px-2 py-0.5 text-[9px] font-bold text-emerald-400 sm:hidden">
+                    WON
+                  </span>
+                </div>
               </div>
-              <strong className="text-lime">{money(award.amount)}</strong>
+            ))}
+          </div>
+        ) : (
+          <div className="flex flex-col items-center justify-center px-4 py-12 text-center">
+            <div className="mb-3 grid h-14 w-14 place-items-center rounded-2xl bg-white/5 text-2xl">
+              🏆
             </div>
-          ))}
-          {!awards.length && (
-            <p className="py-5 text-center text-sm text-white/40">
-              No players awarded yet.
+            <p className="text-sm font-bold text-white/70">
+              No allocations yet
             </p>
-          )}
-        </div>
+            <p className="mt-1 text-xs text-white/35">
+              Awarded players will appear here.
+            </p>
+          </div>
+        )}
       </section>
+
+      {/* Mobile player modals */}
+      {playerModal && activePlayer && (
+        <div
+          className="fixed inset-0 z-[100] flex items-end justify-center bg-black/75 p-3 backdrop-blur-sm sm:hidden"
+          onClick={() => setPlayerModal(null)}
+        >
+          <div
+            className="max-h-[85dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-white/10 bg-panel p-4 shadow-2xl"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <p className="text-[10px] font-bold uppercase tracking-widest text-lime">
+                  {playerModal === "details"
+                    ? "Player profile"
+                    : "Sealed bidding"}
+                </p>
+                <h3 className="mt-1 text-lg font-black">
+                  {activePlayer.fullName}
+                </h3>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPlayerModal(null)}
+                className="grid h-9 w-9 place-items-center rounded-full bg-white/10 text-lg"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="flex items-center gap-3">
+              {activePlayer.photo ? (
+                <img
+                  src={activePlayer.photo}
+                  alt={activePlayer.fullName}
+                  className="h-20 w-20 rounded-xl object-cover"
+                />
+              ) : (
+                <div className="grid h-20 w-20 place-items-center rounded-xl bg-white/10 text-3xl">
+                  {roleIcon(activePlayer)}
+                </div>
+              )}
+
+              <div>
+                <p className="font-bold">{roleLabel(activePlayer)}</p>
+                <p className="mt-1 text-xs text-white/50">
+                  Category: {activePlayer.category || "N/A"}
+                </p>
+                <p className="mt-1 text-xs text-white/50">
+                  {activePlayer.city || "Location unavailable"}
+                </p>
+              </div>
+            </div>
+
+            {playerModal === "details" ? (
+              <>
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  <div className="rounded-xl bg-white/5 p-3">
+                    <p className="text-[10px] text-white/40">Batting</p>
+                    <p className="mt-1 text-sm font-bold">
+                      {activePlayer.battingStyle ||
+                        activePlayer.batting ||
+                        "N/A"}
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl bg-white/5 p-3">
+                    <p className="text-[10px] text-white/40">Bowling</p>
+                    <p className="mt-1 text-sm font-bold">
+                      {activePlayer.bowlingStyle ||
+                        activePlayer.bowling ||
+                        "N/A"}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={
+                    !isEditable || awardedPlayerIds.has(idOf(activePlayer))
+                  }
+                  onClick={() => setPlayerModal("bid")}
+                  className="mt-4 w-full rounded-xl bg-lime py-3 font-black text-pitch disabled:opacity-40"
+                >
+                  Continue to Bid
+                </button>
+              </>
+            ) : (
+              (() => {
+                const playerId = idOf(activePlayer);
+                const selected = selectedPlayers.includes(playerId);
+                const limits = getLimits(activePlayer, direct);
+
+                return (
+                  <>
+                    <div className="mt-4 rounded-xl border border-white/10 bg-pitch p-3">
+                      <div className="flex justify-between text-xs text-white/45">
+                        <span>Minimum bid</span>
+                        <span>Maximum bid</span>
+                      </div>
+
+                      <div className="mt-1 flex justify-between font-black">
+                        <span>{money(limits.min)}</span>
+                        <span className="text-lime">{money(limits.max)}</span>
+                      </div>
+
+                      <label className="mt-4 block text-sm font-bold">
+                        Your sealed bid
+                        <input
+                          type="number"
+                          inputMode="numeric"
+                          min={limits.min}
+                          max={limits.max}
+                          step="1"
+                          value={bidAmounts[playerId] || ""}
+                          disabled={!isEditable || busy}
+                          onChange={(event) =>
+                            updateBid(playerId, event.target.value)
+                          }
+                          placeholder={`${limits.min} - ${limits.max}`}
+                          className="mt-2 w-full rounded-xl border border-white/10 bg-panel px-4 py-4 text-lg font-black outline-none focus:border-lime"
+                        />
+                      </label>
+
+                      <p className="mt-2 text-[11px] text-white/40">
+                        Enter an amount between {money(limits.min)} and{" "}
+                        {money(limits.max)}.
+                      </p>
+
+                      <p className="mt-2 text-xs text-white/50">
+                        Available purse: {money(remainingPurse)}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={
+                        !isEditable ||
+                        busy ||
+                        !Number.isInteger(Number(bidAmounts[playerId])) ||
+                        Number(bidAmounts[playerId]) < limits.min ||
+                        Number(bidAmounts[playerId]) > limits.max ||
+                        Number(bidAmounts[playerId]) > remainingPurse
+                      }
+                      onClick={() => {
+                        if (!selected) togglePlayer(playerId);
+                        setPlayerModal(null);
+                      }}
+                      className="mt-4 w-full rounded-xl bg-lime py-3.5 font-black text-pitch disabled:opacity-40"
+                    >
+                      {selected ? "Save Bid" : "Add to Preferences"}
+                    </button>
+
+                    {selected && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          togglePlayer(playerId);
+                          setPlayerModal(null);
+                        }}
+                        className="mt-2 w-full rounded-xl border border-red-400/20 bg-red-400/10 py-3 text-sm font-bold text-red-300"
+                      >
+                        Remove from Preferences
+                      </button>
+                    )}
+                  </>
+                );
+              })()
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
