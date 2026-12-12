@@ -724,7 +724,7 @@ export default function Landing() {
           </div>
         </section>
 
-        <section className="mt-8 rounded-3xl border border-amber-400/20 bg-gradient-to-r from-[#302b1d] to-[#17283e] p-6 sm:p-8">
+        {/* <section className="mt-8 rounded-3xl border border-amber-400/20 bg-gradient-to-r from-[#302b1d] to-[#17283e] p-6 sm:p-8">
           <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
             <div>
               <p className="text-xs font-black uppercase tracking-widest text-amber-400">
@@ -750,7 +750,7 @@ export default function Landing() {
               <ArrowRight size={18} />
             </Link>
           </div>
-        </section>
+        </section> */}
         {/* Statistics */}
         {/* <section className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
           <StatCard

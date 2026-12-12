@@ -91,6 +91,12 @@ export default function Auction() {
     [players, search],
   );
 
+  const canCloseCurrentPlayer =
+    Boolean(currentPlayer) &&
+    !["SOLD", "UNSOLD", "CLOSED", "IDLE", "WAITING"].includes(
+      String(state?.status || "").toUpperCase(),
+    );
+
   // --------------------------------------------------
   // LOAD AUCTION STATE
   // --------------------------------------------------
@@ -317,6 +323,11 @@ export default function Auction() {
       );
 
       setSeconds(remaining);
+
+      if (remaining === 0) {
+        clearInterval(intervalId);
+        loadAuctionState();
+      }
     };
 
     tick();
@@ -387,6 +398,31 @@ export default function Auction() {
     );
   }
 
+  const getBidIncrement = (category) => {
+    const normalized = String(category || "")
+      .trim()
+      .toUpperCase()
+      .replace(/[\s-]+/g, "_");
+
+    if (normalized === "ICONIC" || normalized.includes("ICON")) {
+      return 1000;
+    }
+
+    if (
+      normalized === "B" ||
+      normalized === "CATEGORY_B" ||
+      normalized === "CAT_B" ||
+      normalized.endsWith("_B")
+    ) {
+      return 500;
+    }
+
+    return 100;
+  };
+  const currentBid = Number(state?.currentBid || 0);
+  const bidIncrement = getBidIncrement(currentPlayer?.category);
+  const minBid = currentBid + bidIncrement;
+
   // --------------------------------------------------
   // PLACE BID
   // --------------------------------------------------
@@ -404,8 +440,10 @@ export default function Auction() {
       return;
     }
 
-    if (bidAmount <= Number(state?.currentBid || 0)) {
-      setNotice("Your bid must be higher than the current highest bid.");
+    if (bidAmount < minBid) {
+      setNotice(
+        `Minimum bid for ${currentPlayer?.category || "this player"} is ${minBid} (increment of ${bidIncrement}).`,
+      );
       return;
     }
 
@@ -654,8 +692,11 @@ export default function Auction() {
 
       {/* TEAM OWNER PANEL */}
 
-      {/* {isTeamOwner && (
+      {isTeamOwner && (
         <section className="rounded-xl border border-lime/15 bg-panel p-3 sm:rounded-2xl sm:p-5">
+          <div className="mb-3 text-sm text-red-300 sm:mb-4">
+            If anything goes wrong please refresh the page and try again.
+          </div>
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <h2 className="text-sm font-black sm:text-lg">Your Team</h2>
@@ -720,7 +761,7 @@ export default function Auction() {
             </p>
           )}
         </section>
-      )} */}
+      )}
 
       {/* LIVE OPEN BIDDING */}
 
@@ -868,7 +909,7 @@ export default function Auction() {
                       disabled={
                         actionLoading ||
                         !state?.highestBidTeam ||
-                        !["RUNNING", "PAUSED"].includes(state?.status)
+                        !canCloseCurrentPlayer
                       }
                       onClick={() => closePlayer(true)}
                       className="rounded-xl bg-emerald-600 px-4 py-3 font-bold text-white disabled:opacity-40"
@@ -878,10 +919,7 @@ export default function Auction() {
 
                     <button
                       type="button"
-                      disabled={
-                        actionLoading ||
-                        !["RUNNING", "PAUSED"].includes(state?.status)
-                      }
+                      disabled={actionLoading || !canCloseCurrentPlayer}
                       onClick={() => closePlayer(false)}
                       className="rounded-xl bg-red-500/15 px-4 py-3 font-bold text-red-300 disabled:opacity-40"
                     >
@@ -919,13 +957,11 @@ export default function Auction() {
 
                     <input
                       type="number"
-                      min={Number(state?.currentBid || 0) + 1}
-                      step="1"
+                      min={minBid}
+                      step={bidIncrement}
                       value={amount}
                       onChange={(event) => setAmount(event.target.value)}
-                      placeholder={`Minimum ${
-                        Number(state?.currentBid || 0) + 1
-                      }`}
+                      placeholder={`Minimum ${minBid} (+${bidIncrement})`}
                       disabled={bidding || seconds <= 0}
                       className="mt-2 w-full rounded-xl border border-white/10 bg-pitch px-4 py-4 text-lg font-bold text-white outline-none focus:border-lime disabled:opacity-50"
                     />
@@ -937,7 +973,7 @@ export default function Auction() {
                         actionLoading ||
                         !amount ||
                         !Number.isInteger(Number(amount)) ||
-                        Number(amount) <= Number(state?.currentBid || 0) ||
+                        Number(amount) < minBid ||
                         Number(amount) >
                           Number(selectedTeam.purseRemaining || 0) ||
                         seconds <= 0
