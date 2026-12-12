@@ -623,7 +623,7 @@ export default function Auction() {
           </p>
         </div>
 
-        <span
+        {/* <span
           className={`rounded-full px-4 py-2 text-xs font-bold ${
             auctionFormat !== "LIVE_BIDDING"
               ? "bg-lime/10 text-lime"
@@ -641,7 +641,7 @@ export default function Auction() {
               : isPaused
                 ? "⏸ AUCTION PAUSED"
                 : state?.status || "WAITING"}
-        </span>
+        </span> */}
       </div>
 
       {/* NOTICE */}
@@ -654,17 +654,17 @@ export default function Auction() {
 
       {/* TEAM OWNER PANEL */}
 
-      {isTeamOwner && (
-        <section className="rounded-2xl border border-lime/20 bg-panel p-4 sm:p-5 lg:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-black">Your Team</h2>
-              <p className="mt-1 text-xs text-emerald-100/40">
-                Select the approved team you are representing.
+      {/* {isTeamOwner && (
+        <section className="rounded-xl border border-lime/15 bg-panel p-3 sm:rounded-2xl sm:p-5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <h2 className="text-sm font-black sm:text-lg">Your Team</h2>
+              <p className="text-[10px] text-white/40 sm:text-xs">
+                Your auction team
               </p>
             </div>
 
-            <span className="rounded-full bg-lime/10 px-3 py-1 text-xs font-bold text-lime">
+            <span className="shrink-0 rounded-full bg-lime/10 px-2.5 py-1 text-[9px] font-bold text-lime sm:px-3 sm:text-xs">
               TEAM OWNER
             </span>
           </div>
@@ -673,10 +673,9 @@ export default function Auction() {
             <select
               value={teamId}
               onChange={(event) => setTeamId(event.target.value)}
-              className="mt-4 w-full rounded-xl border border-white/10 bg-pitch px-3 py-3 text-white"
+              className="mt-3 w-full rounded-lg border border-white/10 bg-pitch px-3 py-2.5 text-xs text-white outline-none focus:border-lime sm:py-3 sm:text-sm"
             >
               <option value="">Select your team</option>
-
               {teams.map((team) => (
                 <option key={team._id} value={team._id}>
                   {team.name}
@@ -686,42 +685,42 @@ export default function Auction() {
           )}
 
           {selectedTeam ? (
-            <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
-              <div className="rounded-xl bg-pitch p-3 sm:p-4">
-                <p className="text-xs text-emerald-100/50">Team</p>
-
-                <p className="mt-1 font-black">{selectedTeam.name}</p>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
+              <div className="col-span-2 min-w-0 rounded-lg bg-pitch px-3 py-2 sm:col-span-1 sm:p-4">
+                <p className="text-[10px] text-white/40 sm:text-xs">Team</p>
+                <p className="mt-0.5 truncate text-sm font-black sm:mt-1 sm:text-base">
+                  {selectedTeam.name}
+                </p>
               </div>
 
-              <div className="rounded-xl bg-pitch p-3 sm:p-4">
-                <p className="text-xs text-emerald-100/50">Remaining purse</p>
-
-                <p className="mt-1 text-xl font-black text-lime">
+              <div className="rounded-lg bg-pitch px-3 py-2 sm:p-4">
+                <p className="text-[10px] text-white/40 sm:text-xs">
+                  Purse left
+                </p>
+                <p className="mt-0.5 text-base font-black text-lime sm:mt-1 sm:text-xl">
                   {formatPoints(selectedTeam.purseRemaining)}
                 </p>
               </div>
 
-              <div className="rounded-xl bg-pitch p-3 sm:p-4">
-                <p className="text-xs text-emerald-100/50">Squad size</p>
-
-                <p className="mt-1 text-xl font-black">
+              <div className="rounded-lg bg-pitch px-3 py-2 sm:p-4">
+                <p className="text-[10px] text-white/40 sm:text-xs">Squad</p>
+                <p className="mt-0.5 text-base font-black sm:mt-1 sm:text-xl">
                   {(selectedTeam.squad || []).length}
-                  <span className="text-sm text-white/40">
-                    {" "}
+                  <span className="ml-1 text-xs font-medium text-white/40">
                     / {state?.tournament?.squadSize || 13}
                   </span>
                 </p>
               </div>
             </div>
           ) : (
-            <p className="mt-4 rounded-xl bg-pitch p-4 text-sm text-amber-300">
+            <p className="mt-3 rounded-lg bg-pitch p-3 text-xs text-amber-300">
               {teams.length
                 ? "Please select your approved team."
                 : "No approved team found for your account."}
             </p>
           )}
         </section>
-      )}
+      )} */}
 
       {/* LIVE OPEN BIDDING */}
 
@@ -753,15 +752,29 @@ export default function Auction() {
                 )}
               </div>
 
-              <h2 className="mt-5 text-3xl font-black">
-                {currentPlayer?.fullName || "Waiting for next player"}
-              </h2>
+              <div className="mt-5 text-center">
+                <h2 className="text-3xl font-black">
+                  {currentPlayer?.fullName || "Waiting for next player"}
+                </h2>
 
-              <p className="mt-2 text-sm text-emerald-100/50">
-                {currentPlayer?.role
-                  ? currentPlayer.role.replaceAll("_", " ")
-                  : "The next player will appear here"}
-              </p>
+                <div className="mt-3 flex flex-wrap justify-center gap-2">
+                  <span className="rounded-lg bg-lime/10 px-3 py-1.5 text-xs font-bold text-lime">
+                    {currentPlayer?.role?.replaceAll("_", " ") || "Role"}
+                  </span>
+
+                  <span className="rounded-lg bg-blue-500/10 px-3 py-1.5 text-xs font-bold text-blue-300">
+                    {currentPlayer?.category || "Category"}
+                  </span>
+                </div>
+
+                <p className="mt-3 text-sm text-emerald-100/60">
+                  Batting: {currentPlayer?.battingStyle || "-"}
+                </p>
+
+                <p className="mt-1 text-sm text-emerald-100/60">
+                  Bowling: {currentPlayer?.bowlingStyle || "-"}
+                </p>
+              </div>
 
               {/* HIGHEST BID */}
 
@@ -976,26 +989,43 @@ export default function Auction() {
                       className="rounded-xl border border-white/10 bg-pitch p-3"
                     >
                       <div className="flex items-center gap-3">
-                        {player.photo ? (
-                          <img
-                            src={player.photo}
-                            alt={player.fullName}
-                            className="h-12 w-12 rounded-xl object-cover"
-                          />
-                        ) : (
-                          <div className="grid h-12 w-12 place-items-center rounded-xl bg-white/10">
-                            🏏
-                          </div>
-                        )}
+                        <div className="h-16 w-16 shrink-0 overflow-hidden rounded-xl border border-lime/20 bg-white/10">
+                          {player.photo ? (
+                            <img
+                              src={player.photo}
+                              alt={player.fullName}
+                              className="h-full w-full object-cover"
+                              onError={(e) => {
+                                e.currentTarget.style.display = "none";
+                              }}
+                            />
+                          ) : (
+                            <div className="grid h-full w-full place-items-center text-2xl">
+                              🏏
+                            </div>
+                          )}
+                        </div>
 
                         <div className="min-w-0 flex-1">
-                          <h4 className="truncate font-bold">
+                          <h4 className="truncate text-base font-black text-white">
                             {player.fullName}
                           </h4>
 
-                          <p className="mt-1 text-xs text-emerald-100/40">
-                            {player.category} ·{" "}
-                            {player.role?.replaceAll("_", " ")}
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            <span className="rounded-md bg-lime/10 px-2 py-1 text-[10px] font-bold uppercase text-lime">
+                              {player.role?.replaceAll("_", " ") ||
+                                "Not specified"}
+                            </span>
+
+                            <span className="rounded-md bg-blue-500/10 px-2 py-1 text-[10px] font-bold uppercase text-blue-300">
+                              Category: {player.category || "N/A"}
+                            </span>
+                          </div>
+
+                          <p className="mt-2 text-xs text-white/40">
+                            {player.battingStyle || "Batting N/A"}
+                            {" · "}
+                            {player.bowlingStyle || "Bowling N/A"}
                           </p>
                         </div>
                       </div>

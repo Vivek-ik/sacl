@@ -139,6 +139,8 @@ router.get("/:auctionId/direct", protect, async (req, res, next) => {
 // Submit sealed bids.
 router.post("/:auctionId/direct/submit", protect, async (req, res, next) => {
   try {
+    console.log("req.body", req.body);
+    
     const result = await submitDirectBids({
       auctionId: req.params.auctionId,
       teamId: req.body.teamId,
